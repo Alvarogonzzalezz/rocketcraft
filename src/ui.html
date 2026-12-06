@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RocketCraft</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a hobby rocketeer's workbench: practical, hands-on, a little proud of the build.
+   IDEA: the rocket lies on a green cutting mat; results come out as a launch-day flight card with the safety officer's stamp.
+   PICTURE: live 3D rocket over a gridded cutting mat with millimetre lines, CG and CP flags on its axis.
+   COLOUR and TYPE: cutting-mat green, kraft-tube brown, paper white, safety orange; Barlow Condensed + IBM Plex Sans.
+   LAYOUT: mat across the top, build sheet left, flight card right; stacks on phones. */
+:root{color-scheme:light dark;--bg:light-dark(#efe8da,#121512);--paper:light-dark(#fffdf7,#1b1f1b);--kraft:light-dark(#d9bf93,#5b4a30);--kraft2:light-dark(#ead8b6,#2a2620);--mat:#1f4a3c;--ink:light-dark(#1d1a15,#ece6d8);--mute:light-dark(#6b6355,#a49c8b);--line:light-dark(#ddd2bd,#343a33);--orange:#ff6a13;--cp:#d7261e;--ok:#2d7a3e;--warn:#b86e00}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.num,.cond{font-family:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;letter-spacing:.01em}
+button,select,input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:12px max(2.5vw,14px);max-width:1480px;margin:auto}
+.logo{display:flex;align-items:center;gap:10px;margin:0;font-size:30px;font-weight:700;line-height:1}
+.logo .tape{background:var(--orange);color:#1d1a15;padding:3px 10px 2px;transform:rotate(-2deg);box-shadow:0 1px 0 rgba(0,0,0,.15)}
+.logo small{font:500 13px "IBM Plex Sans",sans-serif;color:var(--mute);letter-spacing:0}
+.views{display:flex;gap:6px;margin-left:auto}
+.views button,.act{border:1.5px solid var(--ink);background:transparent;border-radius:6px;padding:7px 14px;cursor:pointer;min-height:40px;font-weight:500}
+.views button[aria-selected=true]{background:var(--ink);color:var(--bg)}
+.act{background:var(--paper)}
+</style>
+<header class="top">
+  <h1 class="logo"><span class="tape">RocketCraft</span><small>design · simulate · fly</small></h1>
+  <nav class="views" role="tablist"><button role="tab" aria-selected="true" data-view="designer">Workbench</button><button role="tab" aria-selected="false" data-view="physics">The physics</button><button class="act" id="shareBtn">Share</button></nav>
+</header>
+
+<div id="designer">
+<style>
+.matwrap{max-width:1480px;margin:0 auto;padding:0 max(2.5vw,14px)}
+.mat{position:relative;height:clamp(320px,48vh,480px);border-radius:14px;overflow:hidden;background:var(--mat);box-shadow:inset 0 0 0 1px rgba(0,0,0,.25),0 2px 0 rgba(0,0,0,.08)}
+.mat canvas{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
+.mat .hud{position:absolute;inset:14px 16px auto 16px;display:flex;justify-content:space-between;align-items:flex-start;gap:12px;pointer-events:none;color:#f4efe2}
+.mat .name{font:600 24px/1.1 "Barlow Condensed",sans-serif}
+.mat .dims{font-size:13px;opacity:.8}
+.mat .big{text-align:right}
+.mat .big .num{font-size:clamp(30px,5vw,56px);font-weight:700;line-height:1;white-space:nowrap}
+.mat .big span{font-size:13px;opacity:.85}
+.mat .hint{position:absolute;right:16px;bottom:10px;font-size:12px;color:#cfe3d8;opacity:.8;pointer-events:none}
+@media(max-width:600px){.mat .name{font-size:19px}.mat .dims,.mat .big span{display:none}}
+</style>
+<div class="matwrap"><div class="mat" id="stage">
+  <canvas id="view" aria-label="3D view of the rocket on a cutting mat, with centre of gravity and centre of pressure"></canvas>
+  <div class="hud"><div><div class="name" id="dname"></div><div class="dims" id="lenChip"></div></div><div class="big"><div class="num" id="bigApo"></div><span id="bigSub"></span></div></div>
+  <div class="hint">Drag to turn the rocket</div>
+</div></div>
+
+<style>
+.bench{display:grid;grid-template-columns:360px minmax(0,1fr);gap:16px;max-width:1480px;margin:auto;padding:16px max(2.5vw,14px) 10px}
+.sheet{background:var(--paper);border:1px solid var(--line);border-radius:10px;box-shadow:0 1px 0 var(--line)}
+.build{padding:0 0 14px;align-self:start;position:sticky;top:10px;overflow:hidden}
+.build h2,.card h2{margin:0;font-size:22px;font-weight:700}
+.build .head{background:var(--kraft);padding:10px 14px 9px}
+.build .head span{display:block;font-size:12.5px;color:light-dark(#4d3d22,#e7d6b5)}
+.parts{display:flex;flex-wrap:wrap;gap:6px;padding:12px 14px 4px}
+.parts button{border:1px solid var(--line);background:var(--kraft2);border-radius:99px;padding:6px 12px;cursor:pointer;font-size:13.5px;min-height:36px}
+.parts button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#ctlBody{padding:2px 14px}
+.field{padding:8px 0;border-bottom:1px dashed var(--line)}
+.field .top2{display:flex;justify-content:space-between;gap:8px;font-size:13.5px}
+.field .top2 b{font:600 16px "Barlow Condensed",sans-serif;white-space:nowrap}
+.field input[type=range]{width:100%;accent-color:var(--orange);height:28px;margin:2px 0 0}
+.field select,.field input[type=text],.field input[type=file]{width:100%;margin-top:5px;padding:8px 9px;border:1px solid var(--line);border-radius:6px;background:var(--paper);font-size:14px}
+.chk{display:flex;gap:8px;align-items:center;font-size:13.5px;padding:9px 0;border-bottom:1px dashed var(--line)}
+.chk input{width:18px;height:18px;accent-color:var(--orange)}
+.note{font-size:12.5px;color:var(--mute);margin:6px 0}
+.note.bad{color:var(--cp)}
+.reset{display:block;margin:12px 14px 0;width:calc(100% - 28px);padding:9px;border:1px dashed var(--mute);border-radius:6px;background:none;cursor:pointer}
+.grp{font-size:12.5px;color:var(--mute);margin:12px 0 2px;font-weight:600}
+table.v{width:100%;border-collapse:collapse;font-size:13.5px}
+table.v td,table.v th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
+table.v td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+@media(max-width:940px){.bench{grid-template-columns:minmax(0,1fr)}.build{position:static}}
+</style>
+<main class="bench">
+  <aside class="sheet build" aria-label="Build sheet">
+    <div class="head"><h2>Build sheet</h2><span>every part, in millimetres and grams</span></div>
+    <div class="parts" role="tablist" id="ctabs"></div>
+    <div id="ctlBody"></div>
+    <button class="reset" id="resetBtn">Start again from the demo rocket</button>
+  </aside>
+
+<style>
+.card{padding:16px 18px 18px;position:relative}
+.card .row1{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap}
+.card .meta{font-size:13px;color:var(--mute)}
+.stamp{border:3px solid var(--ok);color:var(--ok);border-radius:8px;padding:4px 12px 3px;transform:rotate(-4deg);text-align:center;font-family:"Barlow Condensed",sans-serif;line-height:1.05;max-width:250px}
+.stamp b{display:block;font-size:22px;font-weight:700}
+.stamp span{font-size:13px;font-family:"IBM Plex Sans",sans-serif}
+.stamp[data-l=warn]{border-color:var(--warn);color:var(--warn)}.stamp[data-l=bad]{border-color:var(--cp);color:var(--cp)}
+.fc{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:14px;border-top:2px solid var(--ink)}
+.fc>div{padding:10px 12px 12px 0;border-bottom:1px solid var(--line)}
+.fc>div+div{padding-left:12px;border-left:1px solid var(--line)}
+.fc>div:nth-child(4n+1){padding-left:0;border-left:0}
+.fc small{display:block;font-size:12.5px;color:var(--mute)}
+.fc .num{font-size:30px;font-weight:700;line-height:1.1;white-space:nowrap}
+.fc .sub{font-size:12.5px;color:var(--mute)}
+.fc .ok .num{color:var(--ok)}.fc .warn .num{color:var(--warn)}.fc .bad .num{color:var(--cp)}
+@media(max-width:760px){.fc{grid-template-columns:repeat(2,minmax(0,1fr))}.fc>div:nth-child(4n+1){padding-left:12px;border-left:1px solid var(--line)}.fc>div:nth-child(2n+1){padding-left:0;border-left:0}.fc .num{font-size:24px}}
+.plots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:16px}
+.plot h3{margin:0;font-size:18px;font-weight:600}
+.plot .leg{font-size:12.5px;color:var(--mute)}
+.fig{position:relative;min-height:190px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+@media(max-width:1150px){.plots{grid-template-columns:minmax(0,1fr)}}
+</style>
+  <section class="sheet card" aria-label="Flight card">
+    <div class="row1">
+      <div><h2>Flight card</h2><div class="meta" id="fcMeta"></div></div>
+      <div class="stamp" id="stamp" data-l="ok"><b>Cleared for launch</b><span>Nominal flight envelope</span></div>
+    </div>
+    <div class="fc" id="cards"></div>
+    <div class="plots">
+      <div class="plot"><h3>Flight profile</h3><div class="leg">Altitude (m, green) and speed (m/s, grey) against time (s)</div><div class="fig" id="figFlight"></div></div>
+      <div class="plot"><h3>Thrust curve</h3><div class="leg" id="thrustLeg">Thrust (N) against time (s)</div><div class="fig" id="figThrust"></div></div>
+      <div class="plot"><h3>Stability in flight</h3><div class="leg">Static margin (calibres) from launch to apogee</div><div class="fig" id="figStab"></div></div>
+    </div>
+  </section>
+</main>
+</div>
+
+<style>
+.phys{max-width:1180px;margin:auto;padding:8px max(2.5vw,14px) 40px}
+.phys h2{font-size:40px;line-height:1.05;margin:10px 0 8px;font-weight:700}
+.phys>p{color:var(--mute);max-width:68ch;margin:0 0 18px;font-size:16px}
+.fgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.fcard{padding:16px 18px}
+.fcard h3{margin:0 0 4px;font-size:22px;font-weight:700}
+.fcard .what{color:var(--mute);font-size:13.5px;margin:0 0 10px}
+.eq{background:var(--kraft2);border-left:4px solid var(--kraft);border-radius:4px;padding:10px 12px;font-family:"Cambria Math","STIX Two Math","Times New Roman",serif;font-size:17px;line-height:1.85;overflow-x:auto}
+.eq div{white-space:nowrap}
+.live{margin-top:10px;font-size:13px}
+.live b{font:600 16px "Barlow Condensed",sans-serif}
+.live span{display:inline-block;margin-right:14px;white-space:nowrap}
+@media(max-width:800px){.fgrid{grid-template-columns:minmax(0,1fr)}.phys h2{font-size:32px}}
+</style>
+<section class="phys" id="physics" hidden>
+  <h2>How RocketCraft works out your flight</h2>
+  <p>Every number on the flight card comes from one of the equations below. Under each one you can see the values for the rocket on your workbench right now.</p>
+  <div class="fgrid" id="fgrid"></div>
+  <div class="sheet fcard" style="margin-top:14px">
+    <h3>Checked against independent references</h3>
+    <p class="what">The physics engine runs an automated test suite (29 tests, <code>node --test</code>). The main checks:</p>
+    <table class="v"><tbody>
+      <tr><td>Flight solver vs solidprop-sizer, an independent Python simulator (6 cases, two Klima D9 curves)</td><td class="n">within 0.01 %</td></tr>
+      <tr><td>Vacuum flight with constant thrust vs the closed-form solution</td><td class="n">&lt; 0.2 %</td></tr>
+      <tr><td>Barrowman nose CP: cone 2/3 L, tangent ogive 0.466 L</td><td class="n">matches</td></tr>
+      <tr><td>Fin normal-force slope vs a hand calculation</td><td class="n">exact</td></tr>
+      <tr><td>Parachute descent rate and wind drift vs closed-form formulas</td><td class="n">exact</td></tr>
+      <tr><td>Time-step convergence (halving Δt)</td><td class="n">&lt; 0.1 %</td></tr>
+      <tr><td>Wrong propellant mass in a public D9 file (Isp 233 s for black powder)</td><td class="n">flagged</td></tr>
+    </tbody></table>
+    <p class="what" style="margin-top:10px">Still to do: compare with OpenRocket for the same rocket, and with altimeter data from a real flight.</p>
+  </div>
+  <div class="sheet fcard" style="margin-top:14px">
+    <h3>Where the model stops</h3>
+    <p class="what" style="margin:0">Subsonic only (warning above Mach 0.8). Wind is used for the angle of attack at the rail and for drift under the parachute, not for weathercocking during the climb. Barrowman ignores body lift, which matters at high angles of attack. The drag build-up is an estimate (about ±15 % on typical hobby rockets): enter a measured Cd if you have one. The parachute is assumed to open fully at once.</p>
+  </div>
+</section>
+
+<style>
+.dlg{position:fixed;inset:0;background:rgba(10,12,8,.55);display:grid;place-items:center;padding:16px;z-index:9}
+.dlg .box{background:var(--paper);border-radius:10px;max-width:560px;width:100%;padding:18px}
+.dlg h3{margin:0 0 6px;font-size:24px}
+.dlg textarea{width:100%;height:110px;font:12.5px/1.4 ui-monospace,monospace;border:1px solid var(--line);border-radius:6px;padding:8px;background:var(--kraft2)}
+.dlg .row{display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap}
+.dlg button{padding:9px 14px;border-radius:6px;border:1.5px solid var(--ink);background:transparent;cursor:pointer;min-height:40px}
+.dlg button.pri{background:var(--ink);color:var(--bg)}
+footer{color:var(--mute);font-size:12.5px;text-align:center;padding:10px 16px 26px}
+footer a{color:inherit}
+</style>
+<div class="dlg" id="dlg" hidden><div class="box" role="dialog" aria-modal="true" aria-labelledby="dlgT">
+  <h3 id="dlgT">Share this rocket</h3>
+  <p class="note">Copy this code and send it to someone. To open a rocket you received, paste its code here and press Load.</p>
+  <textarea id="code" spellcheck="false"></textarea>
+  <p class="note" id="dlgMsg"></p>
+  <div class="row"><button id="dlgClose">Close</button><button id="dlgLoad">Load code</button><button class="pri" id="dlgCopy">Copy code</button></div>
+</div></div>
+<footer>RocketCraft v0.3 · made by Álvaro González Garre with Claude as AI coding assistant · physics shared with <a href="https://github.com/Alvarogonzzalezz/Solidprop-sizer">solidprop-sizer</a></footer>
+
+<script>
+const MOTOR_FILES = /*MOTORS*/;
+</script>
+<script>
+/*ENGINE*/
+</script>
+<script src="ui.js"></script>
+</body>
+</html>

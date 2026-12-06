@@ -1,0 +1,477 @@
+{
+// ============================================================ state
+const E = { ballastFor, massAt, parseEng, makeMotor, simulate, verdict, geometry, massItems, dryMass, barrowman, dragCoefficient, atmosphere,
+  noseRadius, motorIspCheck, encodeDesign, decodeDesign, MATERIALS, FINISHES, NOSE_SHAPES, DEFAULT_DESIGN, G0 };
+const $ = (s) => document.querySelector(s);
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const LIB = {
+  klima_d9_manufacturer_2014: { label: 'Klima D9 · manufacturer data (2014)', text: MOTOR_FILES.klima_d9_manufacturer_2014 },
+  klima_d9_holger_2026: { label: 'Klima D9 · Holger test file (2026)', text: MOTOR_FILES.klima_d9_holger_2026 },
+};
+let state = { design: clone(E.DEFAULT_DESIGN), motorKey: 'klima_d9_manufacturer_2014', customEng: null };
+try {
+  const saved = JSON.parse(localStorage.getItem('rocketcraft.v1') || 'null');
+  if (saved && saved.design && saved.design.nose) state = { ...state, ...saved, design: withDefaults(saved.design) };
+} catch (e) { /* storage unavailable */ }
+
+function withDefaults(d) {
+  const D = clone(E.DEFAULT_DESIGN); const o = { ...D, ...d };
+  for (const k of Object.keys(D)) if (D[k] && typeof D[k] === 'object' && !Array.isArray(D[k])) o[k] = { ...D[k], ...(d[k] || {}) };
+  return o;
+}
+function motor() {
+  if (state.motorKey === 'custom' && state.customEng) {
+    try { return E.parseEng(state.customEng); } catch (e) { state.motorKey = 'klima_d9_manufacturer_2014'; }
+  }
+  return E.parseEng(LIB[state.motorKey].text, LIB[state.motorKey].label);
+}
+const getP = (o, p) => p.split('.').reduce((a, k) => a[k], o);
+const setP = (o, p, v) => { const ks = p.split('.'); const last = ks.pop(); ks.reduce((a, k) => a[k], o)[last] = v; };
+
+// ============================================================ controls
+const mm = { unit: 'mm', k: 1000 }, g_ = { unit: 'g', k: 1000 }, deg = { unit: '°', k: 1 }, m_ = { unit: 'm', k: 1 };
+const TABS = {
+  Nose: [
+    { sel: 'nose.shape', label: 'Shape', opts: E.NOSE_SHAPES },
+    { p: 'nose.length', label: 'Length', min: 0.03, max: 0.4, step: 0.001, ...mm },
+    { sel: 'nose.material', label: 'Material', opts: matOpts() },
+    { p: 'nose.thickness', label: 'Wall thickness', min: 0.0004, max: 0.004, step: 0.0001, ...mm, dec: 1 },
+  ],
+  Body: [
+    { p: 'body.diameter', label: 'Diameter (BT-60 = 41.6 mm)', min: 0.018, max: 0.1, step: 0.0002, ...mm, dec: 1 },
+    { p: 'body.length', label: 'Body tube length', min: 0.1, max: 1.5, step: 0.005, ...mm },
+    { sel: 'body.material', label: 'Material', opts: matOpts() },
+    { p: 'body.thickness', label: 'Wall thickness', min: 0.0002, max: 0.004, step: 0.0001, ...mm, dec: 1 },
+    { sel: 'finish', label: 'Surface finish', opts: Object.fromEntries(Object.entries(E.FINISHES).map(([k, v]) => [k, v.label])) },
+  ],
+  Fins: [
+    { sel: 'fins.count', label: 'Number of fins', opts: { 3: '3 fins', 4: '4 fins' }, num: true },
+    { p: 'fins.root', label: 'Root chord', min: 0.02, max: 0.25, step: 0.001, ...mm },
+    { p: 'fins.tip', label: 'Tip chord', min: 0.0, max: 0.2, step: 0.001, ...mm },
+    { p: 'fins.span', label: 'Span (height)', min: 0.015, max: 0.2, step: 0.001, ...mm },
+    { p: 'fins.sweep', label: 'Sweep (root LE to tip LE)', min: 0, max: 0.2, step: 0.001, ...mm },
+    { p: 'fins.thickness', label: 'Thickness', min: 0.001, max: 0.006, step: 0.0001, ...mm, dec: 1 },
+    { p: 'fins.fromAft', label: 'Distance from tail', min: 0, max: 0.2, step: 0.001, ...mm },
+    { sel: 'fins.material', label: 'Material', opts: matOpts() },
+  ],
+  Mass: [
+    { p: 'masses.recovery', label: 'Recovery & payload mass', min: 0, max: 0.3, step: 0.001, ...g_ },
+    { p: 'masses.recoveryPos', label: 'Its position from nose tip', min: 0, max: 1.5, step: 0.005, ...mm },
+    { p: 'masses.ballast', label: 'Nose ballast (fixes stability)', min: 0, max: 0.1, step: 0.001, ...g_ },
+    { chk: 'measured.enabled', label: 'I weighed my rocket (without motor)' },
+    { p: 'measured.mass', label: 'Measured mass', min: 0.01, max: 1.5, step: 0.001, ...g_, when: 'measured.enabled' },
+    { p: 'measured.cg', label: 'Measured CG from nose tip', min: 0.02, max: 1.5, step: 0.001, ...mm, when: 'measured.enabled' },
+    { info: 'massTable' },
+  ],
+  Motor: [
+    { motor: true },
+    { p: 'motorOverhang', label: 'Motor overhang behind the tube', min: 0, max: 0.03, step: 0.001, ...mm },
+    { info: 'motorInfo' },
+  ],
+  Recovery: [
+    { delay: true },
+    { p: 'recovery.chuteDia', label: 'Parachute diameter', min: 0.1, max: 1.5, step: 0.01, ...mm },
+    { p: 'recovery.chuteCd', label: 'Parachute Cd (flat round ≈ 0.75)', min: 0.4, max: 1.6, step: 0.05, unit: '', k: 1, dec: 2 },
+    { info: 'recInfo' },
+  ],
+  Flight: [
+    { p: 'launch.railLength', label: 'Rail / rod length', min: 0.3, max: 3, step: 0.05, ...m_, dec: 2 },
+    { p: 'launch.angleDeg', label: 'Rail angle from vertical', min: 0, max: 20, step: 0.5, ...deg, dec: 1 },
+    { p: 'launch.siteAlt', label: 'Launch site altitude', min: 0, max: 2500, step: 10, ...m_ },
+    { p: 'launch.dT', label: 'Temperature vs standard day', min: -25, max: 25, step: 1, unit: '°C', k: 1 },
+    { p: 'launch.wind', label: 'Wind speed', min: 0, max: 12, step: 0.5, unit: 'm/s', k: 1, dec: 1 },
+    { chk: 'cdOn', label: 'Override drag coefficient (measured Cd)' },
+    { p: 'cdOverride', label: 'Cd', min: 0.2, max: 1.2, step: 0.01, unit: '', k: 1, dec: 2, when: 'cdOn' },
+  ],
+};
+function matOpts() { return Object.fromEntries(Object.entries(E.MATERIALS).map(([k, v]) => [k, `${v.label} · ${v.rho} kg/m³`])); }
+let tab = 'Nose';
+
+function fmt(v, c) { const x = v * c.k; const dec = c.dec ?? (Math.abs(x) < 10 && c.unit === 'mm' ? 1 : 0); return `${x.toFixed(dec)} ${c.unit}`.trim(); }
+function cond(c) {
+  if (!c.when) return true;
+  if (c.when === 'cdOn') return state.design.cdOverride != null;
+  return !!getP(state.design, c.when);
+}
+
+function renderTabs() {
+  $('#ctabs').innerHTML = Object.keys(TABS).map((t) => `<button role="tab" aria-selected="${t === tab}" data-t="${t}">${t}</button>`).join('');
+}
+function renderControls() {
+  const d = state.design;
+  $('#ctlBody').innerHTML = TABS[tab].filter(cond).map((c, i) => {
+    const id = `c_${tab}_${i}`;
+    if (c.sel) {
+      const v = String(getP(d, c.sel));
+      return `<div class="field"><label class="top2" for="${id}"><span>${c.label}</span></label><select id="${id}" data-sel="${c.sel}" data-num="${c.num ? 1 : ''}">${Object.entries(c.opts).map(([k, l]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
+    }
+    if (c.chk) {
+      const on = c.chk === 'cdOn' ? d.cdOverride != null : !!getP(d, c.chk);
+      return `<label class="chk"><input type="checkbox" data-chk="${c.chk}" ${on ? 'checked' : ''}>${c.label}</label>`;
+    }
+    if (c.motor) {
+      const opts = Object.entries(LIB).map(([k, m]) => `<option value="${k}" ${k === state.motorKey ? 'selected' : ''}>${esc(m.label)}</option>`).join('') +
+        (state.customEng ? `<option value="custom" ${state.motorKey === 'custom' ? 'selected' : ''}>Your file: ${esc(motor().label)}</option>` : '');
+      return `<div class="field"><label class="top2" for="${id}"><span>Motor</span></label><select id="${id}" data-motor="1">${opts}</select></div>
+        <div class="field"><label class="top2" for="engFile"><span>Load any motor (.eng from thrustcurve.org)</span></label><input type="file" id="engFile" accept=".eng,.txt"></div>`;
+    }
+    if (c.delay) {
+      const ds = M ? M.delayList : []; const v = String(d.recovery.delay);
+      return `<div class="field"><label class="top2" for="${id}"><span>Ejection delay</span></label><select id="${id}" data-delay="1"><option value="auto" ${v === 'auto' ? 'selected' : ''}>Auto: closest to apogee</option>${ds.map((x) => `<option value="${x}" ${String(x) === v ? 'selected' : ''}>${x} s${x === 0 ? ' (booster, no ejection)' : ''}</option>`).join('')}</select></div>`;
+    }
+    if (c.info === 'recInfo') return `<div id="recInfo"></div>`;
+    if (c.info === 'massTable') return `<div id="massTable"></div>`;
+    if (c.info === 'motorInfo') return `<div id="motorInfo"></div>`;
+    const v = c.p === 'cdOverride' ? (d.cdOverride ?? 0.5) : getP(d, c.p);
+    return `<div class="field"><label class="top2" for="${id}"><span>${c.label}</span><b data-out="${c.p}">${fmt(v, c)}</b></label><input id="${id}" type="range" min="${c.min}" max="${c.max}" step="${c.step}" value="${v}" data-p="${c.p}"></div>`;
+  }).join('');
+  fillInfo();
+}
+function findCtl(p) { for (const t of Object.values(TABS)) for (const c of t) if (c.p === p) return c; return null; }
+
+$('#ctabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.t; renderTabs(); renderControls(); });
+$('#ctlBody').addEventListener('input', (e) => {
+  const t = e.target;
+  if (t.dataset.p) {
+    setP(state.design, t.dataset.p, parseFloat(t.value));
+    const o = document.querySelector(`[data-out="${t.dataset.p}"]`); if (o) o.textContent = fmt(parseFloat(t.value), findCtl(t.dataset.p));
+    schedule();
+  }
+});
+$('#ctlBody').addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.dataset.sel) { setP(state.design, t.dataset.sel, t.dataset.num ? parseInt(t.value, 10) : t.value); schedule(); }
+  else if (t.dataset.chk) {
+    if (t.dataset.chk === 'cdOn') state.design.cdOverride = t.checked ? 0.5 : null;
+    else setP(state.design, t.dataset.chk, t.checked);
+    renderControls(); schedule();
+  } else if (t.dataset.delay) { state.design.recovery.delay = t.value === 'auto' ? 'auto' : parseFloat(t.value); schedule();
+  } else if (t.dataset.motor) { state.motorKey = t.value; schedule(); renderControls(); }
+  else if (t.id === 'engFile' && t.files[0]) {
+    const r = new FileReader();
+    r.onload = () => {
+      try { E.parseEng(String(r.result)); state.customEng = String(r.result); state.motorKey = 'custom'; renderControls(); schedule(); }
+      catch (err) { const mi = $('#motorInfo'); if (mi) mi.innerHTML = `<p class="note bad">${esc(err.message)}</p>`; }
+    };
+    r.readAsText(t.files[0]);
+  }
+});
+$('#resetBtn').addEventListener('click', () => { state.design = clone(E.DEFAULT_DESIGN); state.motorKey = 'klima_d9_manufacturer_2014'; renderControls(); schedule(); });
+
+// ============================================================ simulation loop
+let res = null, M = null, pending = false;
+function schedule() { if (pending) return; pending = true; requestAnimationFrame(run); }
+function run() {
+  pending = false;
+  M = motor();
+  res = E.simulate(state.design, M, { dt: 0.004 });
+  try { localStorage.setItem('rocketcraft.v1', JSON.stringify(state)); } catch (e) { /* ignore */ }
+  renderBadge(); renderCards(); fillInfo(); drawCharts(); renderPhysics(); buildMesh(); drawView();
+}
+
+function renderBadge() {
+  const v = E.verdict(res), m = res.metrics, g = res.geometry;
+  const st = $('#stamp'); st.dataset.l = v.level;
+  st.querySelector('b').textContent = v.level === 'ok' ? 'Cleared for launch' : v.level === 'warn' ? 'Cleared, check this' : 'Not cleared';
+  st.querySelector('span').textContent = v.text;
+  $('#dname').textContent = state.design.name;
+  $('#lenChip').textContent = `${(g.L * 1000).toFixed(0)} mm long · Ø ${(state.design.body.diameter * 1000).toFixed(1)} mm · ${state.design.fins.count} fins · ${M.label}`;
+  $('#bigApo').textContent = Number.isFinite(m.apogee) ? `${m.apogee.toFixed(0)} m` : '–';
+  $('#bigSub').textContent = Number.isFinite(m.apogee) ? `predicted apogee · ${m.stability0.toFixed(2)} cal stable` : 'does not lift off';
+  const rc = res.recovery;
+  $('#fcMeta').textContent = `${state.design.name} · ${M.label} · ${rc.delayUsed % 1 ? rc.delayUsed.toFixed(1) : rc.delayUsed} s delay · ${state.design.launch.railLength.toFixed(2)} m rail at ${state.design.launch.angleDeg}°`;
+}
+
+function renderCards() {
+  const m = res.metrics;
+  const sCls = m.stability0 < 1 ? 'bad' : m.stability0 > 3 ? 'warn' : 'ok';
+  const rCls = !m.liftedOff ? 'bad' : m.railExitV < 15 ? 'warn' : 'ok';
+  const n = (x, d = 0) => (Number.isFinite(x) ? x.toFixed(d) : '–');
+  const rc = res.recovery;
+  const ball = m.stability0 < 1 ? E.ballastFor(state.design, M, 1.5) : 0;
+  const wCls = m.windAoA > 15 ? 'warn' : '';
+  const dCls = !rc.deployOk ? 'bad' : rc.deployV > 25 ? 'warn' : '';
+  const lCls = rc.descentRate > 7 ? 'warn' : rc.descentRate < 3 ? 'warn' : 'ok';
+  const cards = [
+    { c: sCls, t: 'Stability margin', v: `${n(m.stability0, 2)} cal`, s: ball > 0 ? (Number.isFinite(ball) ? `add ${n(ball * 1000)} g nose ballast for 1.5 cal` : 'move the fins aft or enlarge them') : `min in flight ${n(m.stabilityMin, 2)} · aim 1–2` },
+    { t: 'Apogee', v: `${n(m.apogee)} m`, s: `at ${n(m.tApogee, 1)} s · ${n(m.downrange)} m downrange` },
+    { t: 'Max speed', v: `${n(m.maxV)} m/s`, s: `Mach ${n(m.maxMach, 2)} · ${n(m.maxG, 0)} g peak` },
+    { c: rCls || wCls, t: 'Rail exit speed', v: `${n(m.railExitV, 1)} m/s`, s: `${n(m.windAoA, 0)}° angle of attack in ${n(state.design.launch.wind, 1)} m/s wind` },
+    { t: 'Liftoff mass', v: `${n(m.liftoffMass * 1000)} g`, s: `thrust/weight ${n(m.twr, 1)} : 1` },
+    { c: dCls, t: 'Ejection', v: `${n(rc.delayUsed, rc.delayUsed % 1 ? 1 : 0)} s delay`, s: rc.deployOk ? `opens at ${n(rc.deployV, 0)} m/s, ${n(rc.deployAlt)} m · ideal ${n(m.idealDelay, 1)} s` : 'lands before ejection' },
+    { c: lCls, t: 'Descent rate', v: `${n(rc.descentRate, 1)} m/s`, s: `Ø ${n(state.design.recovery.chuteDia * 1000)} mm chute · aim 4–6 m/s` },
+    { t: 'Landing', v: `${n(rc.landing)} m`, s: `from the pad · ${n(rc.drift)} m wind drift in ${n(rc.descentTime)} s` },
+  ];
+  $('#cards').innerHTML = cards.map((k) => `<div class="${k.c || ''}"><small>${k.t}</small><div class="num">${k.v}</div><div class="sub">${k.s}</div></div>`).join('');
+}
+
+function fillInfo() {
+  if (!res) return;
+  const mt = $('#massTable');
+  if (mt) {
+    const dry = res.dry;
+    const items = dry.measured ? [{ name: 'Weighed rocket', m: dry.m, x: dry.x }] : E.massItems(state.design);
+    mt.innerHTML = `<p class="grp">Mass breakdown (rocket without motor)</p><table class="v"><tbody>${items.map((i) => `<tr><td>${esc(i.name)}</td><td class="n">${(i.m * 1000).toFixed(1)} g</td><td class="n">@ ${(i.x * 1000).toFixed(0)} mm</td></tr>`).join('')}
+      <tr><td><b>Total</b></td><td class="n"><b>${(dry.m * 1000).toFixed(1)} g</b></td><td class="n">CG ${(dry.x * 1000).toFixed(0)} mm</td></tr></tbody></table>`;
+  }
+  const ri = $('#recInfo');
+  if (ri) { const rc = res.recovery; ri.innerHTML = `<p class="note">Recommended chute for 5 m/s: Ø ${(Math.sqrt((8 * E.massAt(state.design, M, M.burnTime).m * E.G0) / (Math.PI * 1.2 * state.design.recovery.chuteCd * 25)) * 1000).toFixed(0)} mm (Cd ${state.design.recovery.chuteCd}).</p><p class="note">Ideal delay ${res.metrics.idealDelay.toFixed(1)} s after burnout; the chute opens at ${rc.deployOk ? rc.deployV.toFixed(1) + ' m/s' : '–'}.</p>`; }
+  const mi = $('#motorInfo');
+  if (mi && M) {
+    const chk = E.motorIspCheck(M);
+    mi.innerHTML = `<table class="v"><tbody>
+      <tr><td>Total impulse</td><td class="n">${M.impulse.toFixed(1)} N·s</td></tr>
+      <tr><td>Average / peak thrust</td><td class="n">${M.avgThrust.toFixed(1)} / ${M.maxThrust.toFixed(1)} N</td></tr>
+      <tr><td>Burn time</td><td class="n">${M.burnTime.toFixed(2)} s</td></tr>
+      <tr><td>Size</td><td class="n">${(M.diameter * 1000).toFixed(0)} × ${(M.length * 1000).toFixed(0)} mm</td></tr>
+      <tr><td>Propellant / total mass</td><td class="n">${(M.mProp * 1000).toFixed(1)} / ${(M.mTotal * 1000).toFixed(1)} g</td></tr>
+      <tr><td>Delays</td><td class="n">${M.delayList.join(', ') || '–'} s</td></tr></tbody></table>
+      <p class="note ${chk.ok ? '' : 'bad'}">${chk.ok ? '✓' : '⚠'} ${esc(chk.msg)}</p>`;
+  }
+}
+
+// ============================================================ charts (SVG)
+function niceTicks(lo, hi, n = 4) {
+  const span = hi - lo || 1; const raw = span / n; const p = Math.pow(10, Math.floor(Math.log10(raw)));
+  const st = [1, 2, 2.5, 5, 10].map((k) => k * p).find((k) => span / k <= n) || 10 * p;
+  const t = []; for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) t.push(+v.toFixed(10)); return t;
+}
+function chart(el, cfg) {
+  const draw = () => {
+    const W = el.clientWidth, H = el.clientHeight; if (!W || !H) return;
+    const small = W < 360; const pad = { l: 40, r: cfg.y2 ? 40 : 12, t: 10, b: 24 };
+    const xs = cfg.x; const xMax = xs[xs.length - 1] || 1;
+    const X = (v) => pad.l + (v / xMax) * (W - pad.l - pad.r);
+    const yr = cfg.yRange || [Math.min(0, ...cfg.y[0].d), Math.max(...cfg.y[0].d) * 1.08 || 1];
+    const Y = (v) => H - pad.b - ((v - yr[0]) / (yr[1] - yr[0])) * (H - pad.t - pad.b);
+    let y2r, Y2;
+    if (cfg.y2) { y2r = [0, Math.max(...cfg.y2.d) * 1.08 || 1]; Y2 = (v) => H - pad.b - ((v - y2r[0]) / (y2r[1] - y2r[0])) * (H - pad.t - pad.b); }
+    const line = (d, f) => d.map((v, i) => `${i ? 'L' : 'M'}${X(xs[i]).toFixed(1)},${f(v).toFixed(1)}`).join('');
+    let s = '';
+    for (const b of cfg.bands || []) s += `<rect x="${pad.l}" width="${W - pad.l - pad.r}" y="${Y(Math.min(b[1], yr[1]))}" height="${Math.max(0, Y(Math.max(b[0], yr[0])) - Y(Math.min(b[1], yr[1])))}" fill="${b[2]}" opacity=".12"/>`;
+    for (const t of niceTicks(yr[0], yr[1])) s += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--line)"/><text x="${pad.l - 6}" y="${Y(t) + 4}" text-anchor="end" font-size="11" fill="var(--mute)">${t}</text>`;
+    if (cfg.y2) for (const t of niceTicks(y2r[0], y2r[1])) s += `<text x="${W - pad.r + 6}" y="${Y2(t) + 4}" font-size="11" fill="var(--mute)">${t}</text>`;
+    for (const t of niceTicks(0, xMax, small ? 3 : 5)) s += `<text x="${X(t)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--mute)">${t}</text>`;
+    for (const v of cfg.vlines || []) if (Number.isFinite(v[0]) && v[0] <= xMax) s += `<line x1="${X(v[0])}" x2="${X(v[0])}" y1="${pad.t}" y2="${H - pad.b}" stroke="var(--mute)" stroke-dasharray="3 3"/><text x="${X(v[0]) + (v[2] ? -4 : 4)}" y="${v[2] ? H - pad.b - 6 : pad.t + 11}" text-anchor="${v[2] ? 'end' : 'start'}" font-size="11" fill="var(--mute)">${v[1]}</text>`;
+    for (const h of cfg.hlines || []) s += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${Y(h[0])}" y2="${Y(h[0])}" stroke="${h[2]}" stroke-dasharray="4 3"/><text x="${W - pad.r - 4}" y="${Y(h[0]) - 4}" text-anchor="end" font-size="11" fill="${h[2]}">${h[1]}</text>`;
+    if (cfg.y2) s += `<path d="${line(cfg.y2.d, Y2)}" fill="none" stroke="${cfg.y2.c}" stroke-width="1.6"/>`;
+    for (const se of cfg.y) s += `<path d="${line(se.d, Y)}" fill="none" stroke="${se.c}" stroke-width="2.2"/>`;
+    for (const p of cfg.points || []) s += `<circle cx="${X(p[0])}" cy="${Y(p[1])}" r="4" fill="${p[2]}"/><text x="${X(p[0])}" y="${Y(p[1]) - 8}" text-anchor="middle" font-size="11" fill="var(--ink)">${p[3]}</text>`;
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(cfg.label)}">${s}</svg>`;
+  };
+  el._draw = draw;
+  if (!el._ro) { el._ro = new ResizeObserver(() => el._draw()); el._ro.observe(el); }
+  draw();
+}
+function drawCharts() {
+  const s = res.series, m = res.metrics;
+  chart($('#figFlight'), { label: 'Altitude and speed versus time', x: s.t, y: [{ d: s.z, c: '#2f8a5f' }], y2: { d: s.v, c: 'var(--mute)' },
+    vlines: [[M.burnTime, 'burnout'], [res.recovery.tDeploy, 'eject', 1]], points: Number.isFinite(m.apogee) ? [[m.tApogee, m.apogee, '#2f8a5f', `${m.apogee.toFixed(0)} m`]] : [] });
+  const tt = [...M.time], tf = [...M.thrust];
+  chart($('#figThrust'), { label: 'Thrust curve', x: tt, y: [{ d: tf, c: '#ff6a13' }], hlines: [[M.avgThrust, `avg ${M.avgThrust.toFixed(1)} N`, 'var(--mute)']] });
+  $('#thrustLeg').textContent = `${M.label} · ${M.impulse.toFixed(1)} N·s`;
+  const top = Math.max(3.5, Math.max(...s.sm.slice(0, 2000)) * 1.1);
+  const nA = Math.max(2, s.t.findIndex((x) => x > m.tApogee) === -1 ? s.t.length : s.t.findIndex((x) => x > m.tApogee));
+  const smA = s.sm.slice(0, nA);
+  chart($('#figStab'), { label: 'Static margin versus time', x: s.t.slice(0, nA), y: [{ d: smA, c: 'var(--ink)' }], yRange: [Math.min(0, ...smA), top],
+    bands: [[-10, 1, '#e4002b'], [1, 2, '#0f8a4b'], [3, 99, '#c27a00']], vlines: [[m.railExitT, 'off rail'], [M.burnTime, 'burnout']] });
+}
+
+// ============================================================ 3D view (own renderer, no libraries)
+const cv = $('#view'); const ctx = cv.getContext('2d');
+let faces = [], cam = { yaw: -0.55, pitch: 0.32, roll: 0 }, Lrock = 0.5;
+function buildMesh() {
+  const d = state.design, g = res.geometry, f = d.fins; const R = g.R; Lrock = g.L;
+  const W = (a) => g.L / 2 - a; // axial position -> world x (nose to the right)
+  faces = [];
+  const prof = []; const nN = 28;
+  for (let i = 0; i <= nN; i++) { const a = (i / nN) * g.Ln; prof.push([a, E.noseRadius(d.nose.shape, g.Ln, R, a)]); }
+  prof.push([g.L, R]);
+  const seg = 40;
+  const ring = (a, r) => Array.from({ length: seg }, (_, j) => { const t = (j / seg) * Math.PI * 2; return [W(a), r * Math.cos(t), r * Math.sin(t)]; });
+  const rings = prof.map(([a, r]) => ring(a, r));
+  for (let i = 0; i < prof.length - 1; i++) {
+    const col = prof[i][0] < g.Ln - 1e-9 ? [255, 106, 19] : [214, 182, 136];
+    for (let j = 0; j < seg; j++) {
+      const j2 = (j + 1) % seg; const p = [rings[i][j], rings[i + 1][j], rings[i + 1][j2], rings[i][j2]];
+      const tm = ((j + 0.5) / seg) * Math.PI * 2; const dr = prof[i + 1][1] - prof[i][1], da = prof[i + 1][0] - prof[i][0];
+      const nlen = Math.hypot(dr, da) || 1; // outward normal of the profile, rotated around the axis
+      faces.push({ p, n: [dr / nlen, (da / nlen) * Math.cos(tm), (da / nlen) * Math.sin(tm)], c: col });
+    }
+  }
+  faces.push({ p: ring(g.L, R).reverse(), n: [-1, 0, 0], c: [60, 64, 76] });
+  // motor nozzle
+  const rm = M.diameter / 2, oh = d.motorOverhang;
+  if (oh > 0) {
+    const r0 = ring(g.L, rm), r1 = ring(g.L + oh, rm);
+    for (let j = 0; j < seg; j++) { const j2 = (j + 1) % seg; const tm = ((j + 0.5) / seg) * Math.PI * 2; faces.push({ p: [r0[j], r1[j], r1[j2], r0[j2]], n: [0, Math.cos(tm), Math.sin(tm)], c: [70, 74, 86] }); }
+  }
+  faces.push({ p: ring(g.L + oh + 0.0005, rm * 0.55).reverse(), n: [-1, 0, 0], c: [25, 27, 34] });
+  // fins
+  const fc = [246, 242, 232];
+  for (let k = 0; k < f.count; k++) {
+    const ph = (2 * Math.PI * k) / f.count + Math.PI / 2;
+    const er = [0, Math.cos(ph), Math.sin(ph)], et = [0, -Math.sin(ph), Math.cos(ph)];
+    const ht = Math.max(f.thickness, g.L * 0.004) / 2;
+    const P = (a, r, s) => [W(a), er[1] * r + et[1] * s, er[2] * r + et[2] * s];
+    const pl = [[g.xFinLE, R], [g.xFinLE + f.root, R], [g.xFinLE + f.sweep + f.tip, R + f.span], [g.xFinLE + f.sweep, R + f.span]];
+    const A = pl.map(([a, r]) => P(a, r, ht)), B = pl.map(([a, r]) => P(a, r, -ht));
+    faces.push({ p: A, n: et, c: fc }); faces.push({ p: [...B].reverse(), n: et.map((v) => -v), c: fc });
+    for (let i = 0; i < 4; i++) {
+      const i2 = (i + 1) % 4; const e = [A[i2][0] - A[i][0], 0, 0];
+      // edge normal: in-plane perpendicular of the planform edge
+      const da = pl[i2][0] - pl[i][0], dr = pl[i2][1] - pl[i][1]; const l = Math.hypot(da, dr) || 1;
+      const nAx = dr / l, nRad = -da / l; void e;
+      faces.push({ p: [A[i], A[i2], B[i2], B[i]], n: [-nAx, er[1] * nRad, er[2] * nRad], c: [200, 194, 182] });
+    }
+  }
+}
+function rot(v, roll = true) {
+  // roll around the rocket axis (x), then yaw around y, then pitch around x of the screen
+  const cr = roll ? Math.cos(cam.roll) : 1, sr = roll ? Math.sin(cam.roll) : 0;
+  let [x, y, z] = [v[0], v[1] * cr - v[2] * sr, v[1] * sr + v[2] * cr];
+  const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+  [x, z] = [x * cy + z * sy, -x * sy + z * cy];
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  [y, z] = [y * cp - z * sp, y * sp + z * cp];
+  return [x, y, z];
+}
+function drawView() {
+  if (!res) return;
+  const dpr = window.devicePixelRatio || 1; const Wc = cv.clientWidth, Hc = cv.clientHeight;
+  if (cv.width !== Math.round(Wc * dpr) || cv.height !== Math.round(Hc * dpr)) { cv.width = Math.round(Wc * dpr); cv.height = Math.round(Hc * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, Wc, Hc);
+  const span = res.geometry.R + state.design.fins.span;
+  const sc = Math.min((Wc * 0.72) / Lrock, (Hc * 0.27) / span);
+  const cx = Wc / 2, cyy = Hc * 0.55, D = Lrock * 3;
+  const proj = (p) => { const k = D / (D - p[2]); return [cx + p[0] * sc * k, cyy - p[1] * sc * k, p[2]]; };
+  // cutting mat: millimetre grid on a plane under the rocket, numbered from the nose tip
+  const yM = -span * 1.45, half = Lrock / 2, zExt = Math.max(span * 1.8, Lrock * 0.16);
+  const step = Lrock > 1.2 ? 0.02 : 0.01, x0 = -half - 0.06, x1 = half + 0.06;
+  const P = (x, z) => proj(rot([x, yM, z], false));
+  const seg2 = (a, b) => { ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); };
+  ctx.lineWidth = 1;
+  for (let k = Math.ceil(x0 / step); k * step <= x1; k++) {
+    const a = half - k * step; // axial distance from the nose tip of this line
+    const major = Math.abs(Math.round(a / (step * 10)) * step * 10 - a) < step / 2;
+    ctx.strokeStyle = major ? 'rgba(255,255,255,.28)' : 'rgba(255,255,255,.09)';
+    seg2(P(k * step, -zExt), P(k * step, zExt));
+  }
+  for (let z = -Math.floor(zExt / step) * step; z <= zExt + 1e-9; z += step) {
+    const major = Math.abs(Math.round(z / (step * 10)) * step * 10 - z) < step / 2;
+    ctx.strokeStyle = major ? 'rgba(255,255,255,.28)' : 'rgba(255,255,255,.09)';
+    seg2(P(x0, z), P(x1, z));
+  }
+  ctx.fillStyle = 'rgba(244,239,226,.75)'; ctx.font = '500 11px "IBM Plex Sans",sans-serif'; ctx.textAlign = 'center';
+  const lab10 = Lrock > 1.2 ? 0.2 : 0.1;
+  for (let a = 0; a <= Lrock + 1e-9; a += lab10) { const q = P(half - a, zExt + step * 1.6); ctx.fillText(`${Math.round(a * 1000)}`, q[0], q[1] + 4); }
+  // soft shadow of the rocket on the mat
+  const sh = [P(half, -res.geometry.R * 1.3), P(-half, -span * 1.2), P(-half, span * 1.2), P(half, res.geometry.R * 1.3)];
+  ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.beginPath(); sh.forEach((q, i) => (i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]))); ctx.closePath(); ctx.fill();
+  const light = [-0.35, 0.65, 0.68];
+  const list = [];
+  for (const f of faces) {
+    const n = rot(f.n); if (n[2] <= 0.0) continue;
+    const pts = f.p.map((v) => proj(rot(v)));
+    const z = pts.reduce((s, p) => s + p[2], 0) / pts.length;
+    const sh = 0.38 + 0.62 * Math.max(0, n[0] * light[0] + n[1] * light[1] + n[2] * light[2]);
+    list.push({ pts, z, col: `rgb(${(f.c[0] * sh) | 0},${(f.c[1] * sh) | 0},${(f.c[2] * sh) | 0})` });
+  }
+  list.sort((a, b) => a.z - b.z);
+  for (const f of list) { ctx.beginPath(); f.pts.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); ctx.closePath(); ctx.fillStyle = f.col; ctx.fill(); ctx.strokeStyle = f.col; ctx.lineWidth = 0.6; ctx.stroke(); }
+  // CG and CP on the axis
+  const m = res.metrics; const W = (a) => Lrock / 2 - a;
+  const pg = proj(rot([W(m.cg0), 0, 0])), pc = proj(rot([W(m.xcp), 0, 0]));
+  const cgc = '#f4efe2', cpc = '#ff3b2f';
+  const yTop = Math.max(Math.min(pg[1], pc[1]) - span * sc * 1.05 - 18, 96);
+  ctx.lineWidth = 1.2; ctx.setLineDash([4, 3]);
+  for (const [p, c] of [[pg, cgc], [pc, cpc]]) { ctx.strokeStyle = c; ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(p[0], yTop); ctx.stroke(); }
+  ctx.setLineDash([]);
+  ctx.strokeStyle = '#f4efe2'; ctx.beginPath(); ctx.moveTo(pg[0], yTop); ctx.lineTo(pc[0], yTop); ctx.stroke();
+  ctx.font = '600 16px "Barlow Condensed",sans-serif'; ctx.fillStyle = '#f4efe2'; ctx.textAlign = 'center';
+  ctx.fillText(`${m.stability0.toFixed(2)} cal`, (pg[0] + pc[0]) / 2, yTop - 24);
+  // CG symbol: quartered disc; CP: red disc with ring
+  ctx.beginPath(); ctx.arc(pg[0], pg[1], 8, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill(); ctx.strokeStyle = '#1d1a15'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = '#1d1a15'; for (const a0 of [0, Math.PI]) { ctx.beginPath(); ctx.moveTo(pg[0], pg[1]); ctx.arc(pg[0], pg[1], 8, a0, a0 + Math.PI / 2); ctx.fill(); }
+  ctx.beginPath(); ctx.arc(pc[0], pc[1], 7, 0, Math.PI * 2); ctx.fillStyle = cpc; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.font = '600 13px "IBM Plex Sans",sans-serif'; const gl = pg[0] < pc[0];
+  ctx.textAlign = gl ? 'right' : 'left'; ctx.fillStyle = cgc; ctx.fillText('CG', pg[0] + (gl ? -5 : 5), yTop + 4);
+  ctx.textAlign = gl ? 'left' : 'right'; ctx.fillStyle = cpc; ctx.fillText('CP', pc[0] + (gl ? 5 : -5), yTop + 4);
+}
+const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+let drag = null, lastT = 0;
+cv.addEventListener('pointerdown', (e) => { drag = [e.clientX, e.clientY, cam.yaw, cam.pitch]; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing'; });
+cv.addEventListener('pointermove', (e) => { if (!drag) return; cam.yaw = drag[2] + (e.clientX - drag[0]) * 0.008; cam.pitch = Math.max(-1.2, Math.min(1.2, drag[3] + (e.clientY - drag[1]) * 0.008)); drawView(); });
+cv.addEventListener('pointerup', () => { drag = null; cv.style.cursor = 'grab'; });
+function spin(t) { if (!reduce && !drag && document.visibilityState === 'visible' && !$('#designer').hidden) { cam.roll += Math.min(t - lastT, 50) * 0.0004; drawView(); } lastT = t; requestAnimationFrame(spin); }
+new ResizeObserver(() => drawView()).observe(cv);
+
+// ============================================================ physics view
+function renderPhysics() {
+  const d = state.design, g = res.geometry, b = res.cp, m = res.metrics, f = d.fins;
+  const atm = E.atmosphere(d.launch.siteAlt, d.launch.dT);
+  const dr = E.dragCoefficient(d, g, Math.max(m.maxV, 1), E.atmosphere(d.launch.siteAlt, d.launch.dT), false, M);
+  const mmv = (x) => `${(x * 1000).toFixed(1)} mm`;
+  const L = (pairs) => `<div class="live">${pairs.map(([k, v]) => `<span>${k} = <b>${v}</b></span>`).join('')}</div>`;
+  const cards = [
+    ['Nose cone (slender-body theory)', 'The nose produces a normal-force slope of 2 per radian. Its centre of pressure depends only on its volume.',
+      ['C<sub>Nα,n</sub> = 2', 'X<sub>n</sub> = L<sub>n</sub> − V<sub>n</sub> / A<sub>ref</sub>'],
+      [['L<sub>n</sub>', mmv(g.Ln)], ['V<sub>n</sub>', `${(g.nose.V * 1e6).toFixed(1)} cm³`], ['X<sub>n</sub>', `${mmv(b.xNose)} (${(b.xNose / g.Ln).toFixed(3)} L<sub>n</sub>)`]]],
+    ['Fins (Barrowman, 1967)', 'Fin normal-force slope with fin–body interference, valid for three or four fins.',
+      ['C<sub>Nα,f</sub> = K · 4N (s/d)² / [1 + √(1 + (2 l<sub>f</sub> / (C<sub>r</sub> + C<sub>t</sub>))²)]', 'K = 1 + R / (s + R)',
+       'X<sub>f</sub> = X<sub>b</sub> + X<sub>s</sub>(C<sub>r</sub> + 2C<sub>t</sub>) / 3(C<sub>r</sub> + C<sub>t</sub>) + ⅙ [C<sub>r</sub> + C<sub>t</sub> − C<sub>r</sub>C<sub>t</sub> / (C<sub>r</sub> + C<sub>t</sub>)]'],
+      [['N', f.count], ['s', mmv(f.span)], ['l<sub>f</sub>', mmv(b.lf)], ['K', b.K.toFixed(3)], ['C<sub>Nα,f</sub>', b.cnFins.toFixed(2)], ['X<sub>f</sub>', mmv(b.xFins)]]],
+    ['Centre of pressure and stability', 'The CP is the lift-weighted mean of the components. The rocket is stable when the CP sits behind the CG by one to two body diameters (calibres).',
+      ['X<sub>cp</sub> = Σ C<sub>Nα,i</sub> X<sub>i</sub> / Σ C<sub>Nα,i</sub>', 'SM = (X<sub>cp</sub> − X<sub>cg</sub>) / d'],
+      [['X<sub>cp</sub>', mmv(b.xcp)], ['X<sub>cg</sub> liftoff', mmv(m.cg0)], ['X<sub>cg</sub> burnout', mmv(m.cgBurnout)], ['SM', `${m.stability0.toFixed(2)} cal`]]],
+    ['Mass and centre of gravity', 'Each component is a thin shell or plate of the chosen material. The propellant burns in proportion to the impulse already delivered, so the CG moves forward during the burn.',
+      ['m = Σ m<sub>i</sub>, X<sub>cg</sub> = Σ m<sub>i</sub> x<sub>i</sub> / m', 'm<sub>p</sub>(t) = m<sub>p0</sub> [1 − I(t) / I<sub>tot</sub>]'],
+      [['dry mass', `${(res.dry.m * 1000).toFixed(1)} g${res.dry.measured ? ' (weighed)' : ''}`], ['motor', `${(M.mTotal * 1000).toFixed(1)} g`], ['liftoff', `${(m.liftoffMass * 1000).toFixed(1)} g`]]],
+    ['Drag build-up (subsonic)', 'Skin friction (turbulent flat plate, limited by surface roughness), base drag, fin edges and nose pressure drag, all referenced to the body cross-section.',
+      ['C<sub>D</sub> = C<sub>D,f</sub> + C<sub>D,base</sub> + C<sub>D,fins</sub> + C<sub>D,nose</sub>', 'C<sub>f</sub> = max[(1.50 ln Re − 5.6)<sup>−2</sup>, 0.032 (k/L)<sup>0.2</sup>] (1 − 0.1M²)',
+       'C<sub>D,f</sub> = C<sub>f</sub> [(1 + 1/2f<sub>B</sub>) S<sub>wet,b</sub> + (1 + 2t/c̄) S<sub>wet,f</sub>] / A<sub>ref</sub>', 'C<sub>D,base</sub> = 0.12 + 0.13 M²'],
+      d.cdOverride != null ? [['C<sub>D</sub> (override)', d.cdOverride.toFixed(2)]] :
+      [['at v<sub>max</sub>: Re', dr.Re.toExponential(2)], ['C<sub>f</sub>', dr.cf.toFixed(4)], ['C<sub>D,f</sub>', dr.parts.friction.toFixed(3)], ['C<sub>D,base</sub>', dr.parts.base.toFixed(3)], ['C<sub>D</sub>', dr.cd.toFixed(3)]]],
+    ['Equations of motion', 'Point mass in two dimensions. On the rail the rocket can only move along it; after leaving the rail it flies aligned with its velocity (no wind). Integrated with fourth-order Runge–Kutta, Δt = 4 ms.',
+      ['m d<b>v</b>/dt = (T − D) ê<sub>v</sub> − m g ẑ', 'D = ½ ρ v² C<sub>D</sub> A<sub>ref</sub>'],
+      [['rail exit', `${m.railExitV.toFixed(1)} m/s`], ['v<sub>max</sub>', `${m.maxV.toFixed(1)} m/s`], ['apogee', `${m.apogee.toFixed(0)} m`]]],
+    ['Atmosphere (ISA troposphere)', 'Standard atmosphere from the launch site altitude, with an optional temperature offset. Viscosity from Sutherland’s law.',
+      ['T = 288.15 − 0.0065 h + ΔT', 'p = 101 325 (T<sub>ISA</sub> / 288.15)<sup>5.256</sup>, ρ = p / R T, a = √(γ R T)'],
+      [['ρ at pad', `${atm.rho.toFixed(3)} kg/m³`], ['a', `${atm.a.toFixed(1)} m/s`], ['T', `${(atm.T - 273.15).toFixed(1)} °C`]]],
+    ['Recovery and wind drift', 'Under the parachute the rocket falls at the speed where drag equals weight. The wind carries it sideways for the whole descent.',
+      ['v<sub>d</sub> = √(2 m g / ρ C<sub>D,p</sub> A<sub>p</sub>)', 'x<sub>drift</sub> = v<sub>wind</sub> · h<sub>deploy</sub> / v<sub>d</sub>', 'α<sub>rail</sub> = atan(v<sub>wind</sub> / v<sub>rail</sub>)'],
+      [['v<sub>d</sub>', `${res.recovery.descentRate.toFixed(2)} m/s`], ['h<sub>deploy</sub>', `${res.recovery.deployAlt.toFixed(0)} m`], ['drift', `${res.recovery.drift.toFixed(0)} m`], ['α<sub>rail</sub>', `${m.windAoA.toFixed(1)}°`]]],
+    ['Motor and ejection delay', 'Total impulse and specific impulse from the thrust curve. The best delay deploys the parachute at apogee.',
+      ['I<sub>tot</sub> = ∫ T dt, I<sub>sp</sub> = I<sub>tot</sub> / (m<sub>p</sub> g<sub>0</sub>)', 't<sub>delay</sub> = t<sub>apogee</sub> − t<sub>burnout</sub>'],
+      [['I<sub>tot</sub>', `${M.impulse.toFixed(1)} N·s`], ['I<sub>sp</sub>', `${M.isp.toFixed(0)} s`], ['ideal delay', `${m.idealDelay.toFixed(1)} s`], ['use', m.delay != null ? `${m.delay} s` : '–']]],
+  ];
+  $('#fgrid').innerHTML = cards.map(([t, w, eqs, live]) => `<div class="sheet fcard"><h3>${t}</h3><p class="what">${w}</p><div class="eq">${eqs.map((e) => `<div>${e}</div>`).join('')}</div>${L(live)}</div>`).join('');
+}
+
+// ============================================================ views, sharing
+document.querySelector('.views').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  document.querySelectorAll('.views button').forEach((x) => x.setAttribute('aria-selected', x === b));
+  const phys = b.dataset.view === 'physics'; $('#physics').hidden = !phys; $('#designer').hidden = phys;
+  if (!phys) requestAnimationFrame(() => { drawCharts(); drawView(); });
+});
+const dlg = $('#dlg');
+$('#shareBtn').addEventListener('click', () => { $('#code').value = E.encodeDesign({ design: state.design, motorKey: state.motorKey, customEng: state.motorKey === 'custom' ? state.customEng : null }); $('#dlgMsg').textContent = ''; dlg.hidden = false; $('#code').select(); });
+$('#dlgClose').addEventListener('click', () => { dlg.hidden = true; });
+dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.hidden = true; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') dlg.hidden = true; });
+$('#dlgCopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText($('#code').value); $('#dlgMsg').textContent = 'Copied.'; } catch (e) { $('#code').select(); $('#dlgMsg').textContent = 'Select the code and copy it with Ctrl+C.'; } });
+$('#dlgLoad').addEventListener('click', () => {
+  try {
+    const o = E.decodeDesign($('#code').value.trim());
+    if (!o.design || !o.design.nose) throw new Error('bad');
+    state.design = withDefaults(o.design);
+    state.customEng = o.customEng || state.customEng; state.motorKey = o.motorKey in LIB || (o.motorKey === 'custom' && state.customEng) ? o.motorKey : 'klima_d9_manufacturer_2014';
+    dlg.hidden = true; renderControls(); schedule();
+  } catch (e) { $('#dlgMsg').textContent = 'That code could not be read.'; }
+});
+
+// ============================================================ start
+renderTabs(); renderControls(); run(); requestAnimationFrame(spin);
+}

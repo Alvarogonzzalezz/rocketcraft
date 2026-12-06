@@ -1,0 +1,62 @@
+[
+ {
+  "motor": "klima_d9_manufacturer_2014.eng",
+  "m_dry": 0.091,
+  "cd": 0.45,
+  "diameter": 0.0416,
+  "apogee": 396.52623059910894,
+  "t_apogee": 8.216400000007528,
+  "max_velocity": 113.61749213187248,
+  "rail_exit_velocity": 17.232702318446265
+ },
+ {
+  "motor": "klima_d9_manufacturer_2014.eng",
+  "m_dry": 0.06,
+  "cd": 0.3,
+  "diameter": 0.0416,
+  "apogee": 529.8687573589384,
+  "t_apogee": 8.86780000000601,
+  "max_velocity": 151.5572996091967,
+  "rail_exit_velocity": 18.747025492928827
+ },
+ {
+  "motor": "klima_d9_manufacturer_2014.eng",
+  "m_dry": 0.15,
+  "cd": 0.75,
+  "diameter": 0.05,
+  "apogee": 213.69100785888418,
+  "t_apogee": 6.544400000004962,
+  "max_velocity": 69.63722087710201,
+  "rail_exit_velocity": 14.49252447688487
+ },
+ {
+  "motor": "klima_d9_holger_2026.eng",
+  "m_dry": 0.091,
+  "cd": 0.45,
+  "diameter": 0.0416,
+  "apogee": 410.7799059687613,
+  "t_apogee": 8.49920000000687,
+  "max_velocity": 113.48168370565936,
+  "rail_exit_velocity": 14.680579422189037
+ },
+ {
+  "motor": "klima_d9_holger_2026.eng",
+  "m_dry": 0.06,
+  "cd": 0.3,
+  "diameter": 0.0416,
+  "apogee": 555.0625736079393,
+  "t_apogee": 9.252200000005114,
+  "max_velocity": 150.53920458181594,
+  "rail_exit_velocity": 16.23516139586364
+ },
+ {
+  "motor": "klima_d9_holger_2026.eng",
+  "m_dry": 0.15,
+  "cd": 0.75,
+  "diameter": 0.05,
+  "apogee": 219.8790536150651,
+  "t_apogee": 6.750600000005397,
+  "max_velocity": 69.69895745463236,
+  "rail_exit_velocity": 12.60204848715968
+ }
+]

@@ -1,0 +1,268 @@
+// RocketCraft verification suite. Run with: node --test tests/
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as E from '../src/engine.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const motorFile = (f) => fs.readFileSync(path.join(here, '..', 'motors', f), 'utf8');
+const D9 = E.parseEng(motorFile('klima_d9_manufacturer_2014.eng'));
+const D9h = E.parseEng(motorFile('klima_d9_holger_2026.eng'));
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const rel = (a, b) => Math.abs(a - b) / Math.abs(b);
+
+// A synthetic motor with constant thrust and negligible propellant: closed-form flight.
+function constantMotor(F, tb, mProp = 1e-9, mTotal = 0.01) {
+  return E.makeMotor({ name: 'CONST', diameter: 0.018, length: 0.07, delays: '0', mProp, mTotal, maker: 'test',
+    time: [0, 1e-6, tb - 1e-6, tb], thrust: [0, F, F, 0] });
+}
+
+// ------------------------------------------------------------ motors
+test('.eng parsing reproduces the header and the curve', () => {
+  assert.equal(D9.name, 'D9');
+  assert.equal(D9.diameter, 0.018);
+  assert.equal(D9.length, 0.07);
+  assert.equal(D9.mProp, 0.0161);
+  assert.equal(D9.time[0], 0); // (0,0) prepended
+  assert.deepEqual(D9.delayList, [0, 3, 5, 7]);
+  assert.ok(rel(D9.impulse, 19.96) < 0.005, `impulse ${D9.impulse}`);
+});
+
+test('impulse integration is exact for piecewise-linear thrust', () => {
+  const m = constantMotor(10, 2);
+  assert.ok(rel(m.impulse, 20) < 1e-5);
+  assert.ok(rel(E.motorImpulseAt(m, 1), 10) < 1e-5);
+});
+
+test('propellant burns in proportion to delivered impulse', () => {
+  assert.equal(E.motorPropMass(D9, 0), D9.mProp);
+  assert.ok(E.motorPropMass(D9, D9.burnTime) < 1e-12);
+  const half = E.motorPropMass(D9, 1.0);
+  assert.ok(rel(half, D9.mProp * (1 - E.motorImpulseAt(D9, 1.0) / D9.impulse)) < 1e-12);
+});
+
+test('Isp plausibility flags the wrong propellant mass in the Holger D9 file', () => {
+  assert.equal(E.motorIspCheck(D9).ok, true); // 126 s, black powder
+  assert.equal(E.motorIspCheck(D9h).ok, false); // 233 s with 9 g: impossible for black powder
+});
+
+// ------------------------------------------------------------ geometry & mass
+test('nose integrals match closed forms for a cone', () => {
+  const L = 0.12, R = 0.02;
+  const n = E.noseIntegrals('conical', L, R);
+  assert.ok(rel(n.V, (Math.PI * R * R * L) / 3) < 1e-6);
+  assert.ok(rel(n.A, Math.PI * R * Math.hypot(R, L)) < 1e-6);
+  assert.ok(rel(n.xA, (2 / 3) * L) < 1e-4); // lateral surface centroid of a cone
+});
+
+test('all nose profiles start at the tip and end at the body radius', () => {
+  for (const s of Object.keys(E.NOSE_SHAPES)) {
+    assert.ok(Math.abs(E.noseRadius(s, 0.1, 0.02, 0)) < 1e-9, s);
+    assert.ok(Math.abs(E.noseRadius(s, 0.1, 0.02, 0.1) - 0.02) < 1e-9, s);
+  }
+});
+
+test('body tube mass matches the hollow cylinder formula', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  const tube = E.massItems(d).find((i) => i.name === 'Body tube');
+  const R = d.body.diameter / 2, r = R - d.body.thickness;
+  const expected = E.MATERIALS[d.body.material].rho * Math.PI * (R * R - r * r) * d.body.length;
+  assert.ok(rel(tube.m, expected) < 1e-12);
+});
+
+test('CG of the components is their mass-weighted mean', () => {
+  const items = [{ m: 1, x: 0 }, { m: 3, x: 1 }];
+  assert.deepEqual(E.sumMass(items), { m: 4, x: 0.75 });
+});
+
+test('a weighed rocket overrides the component estimate', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  d.measured = { enabled: true, mass: 0.1, cg: 0.25 };
+  assert.deepEqual(E.dryMass(d), { m: 0.1, x: 0.25, measured: true });
+});
+
+test('burnout moves the CG forward (motor at the tail loses mass)', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  const a = E.massAt(d, D9, 0), b = E.massAt(d, D9, D9.burnTime);
+  assert.ok(b.cg < a.cg);
+  assert.ok(rel(a.m - b.m, D9.mProp) < 1e-9);
+});
+
+// ------------------------------------------------------------ Barrowman
+test('Barrowman nose CP: 2/3 L for a cone and 0.466 L for a tangent ogive', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  d.nose.shape = 'conical';
+  assert.ok(rel(E.barrowman(d).xNose, (2 / 3) * d.nose.length) < 1e-4);
+  d.nose.shape = 'ogive';
+  d.nose.length = 5 * d.body.diameter; // the 0.466 value is tabulated for slender ogives
+  assert.ok(Math.abs(E.barrowman(d).xNose / d.nose.length - 0.466) < 0.004);
+});
+
+test('Barrowman fin term matches a hand calculation', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  const f = d.fins, R = d.body.diameter / 2;
+  const lf = Math.sqrt(f.span ** 2 + (f.sweep + f.tip / 2 - f.root / 2) ** 2);
+  const cn = (1 + R / (f.span + R)) * (4 * f.count * (f.span / d.body.diameter) ** 2) /
+    (1 + Math.sqrt(1 + (2 * lf / (f.root + f.tip)) ** 2));
+  const b = E.barrowman(d);
+  assert.ok(rel(b.cnFins, cn) < 1e-12);
+});
+
+test('bigger fins move the CP aft and raise the stability margin', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  const r0 = E.simulate(d, D9).metrics;
+  d.fins.span *= 1.3;
+  const r1 = E.simulate(d, D9).metrics;
+  assert.ok(r1.xcp > r0.xcp);
+  assert.ok(r1.stability0 > r0.stability0);
+});
+
+test('nose ballast moves the CG forward', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  const s0 = E.simulate(d, D9).metrics.stability0;
+  d.masses.ballast = 0.01;
+  assert.ok(E.simulate(d, D9).metrics.stability0 > s0);
+});
+
+// ------------------------------------------------------------ drag
+test('estimated Cd of the demo rocket is in the usual hobby range', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  const g = E.geometry(d);
+  const { cd } = E.dragCoefficient(d, g, 60, E.atmosphere(0), false, D9);
+  assert.ok(cd > 0.3 && cd < 0.8, `cd ${cd}`);
+});
+
+test('smoother finish means less friction drag', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  const g = E.geometry(d);
+  d.finish = 'rough';
+  const a = E.dragCoefficient(d, g, 60, E.atmosphere(0), false, D9).parts.friction;
+  d.finish = 'polished';
+  const b = E.dragCoefficient(d, g, 60, E.atmosphere(0), false, D9).parts.friction;
+  assert.ok(b < a);
+});
+
+// ------------------------------------------------------------ atmosphere
+test('ISA sea level values', () => {
+  const a = E.atmosphere(0);
+  assert.ok(rel(a.rho, 1.225) < 1e-3);
+  assert.ok(rel(a.a, 340.3) < 1e-3);
+  assert.ok(rel(E.atmosphere(1000).rho, 1.1117) < 2e-3);
+});
+
+// ------------------------------------------------------------ trajectory
+test('vacuum flight with constant thrust matches the closed-form solution', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  d.cdOverride = 0; d.launch.angleDeg = 0; d.launch.railLength = 0.01;
+  d.measured = { enabled: true, mass: 0.09, cg: 0.3 };
+  const F = 10, tb = 1.5;
+  const m = constantMotor(F, tb);
+  const mass = 0.09 + m.mTotal;
+  const a = F / mass - E.G0;
+  const vb = a * tb, hb = 0.5 * a * tb * tb;
+  const apo = hb + (vb * vb) / (2 * E.G0);
+  const r = E.simulate(d, m, { dt: 0.0005 }).metrics;
+  assert.ok(rel(r.apogee, apo) < 2e-3, `apogee ${r.apogee} vs ${apo}`);
+  assert.ok(rel(r.tApogee, tb + vb / E.G0) < 2e-3);
+});
+
+test('a rocket heavier than its motor thrust never leaves the pad', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  d.measured = { enabled: true, mass: 5, cg: 0.3 };
+  assert.equal(E.simulate(d, D9).metrics.liftedOff, false);
+});
+
+test('solver-to-solver: agrees with solidprop-sizer flight.py (vertical, constant Cd)', () => {
+  const refs = JSON.parse(fs.readFileSync(path.join(here, 'reference_solidprop.json'), 'utf8'));
+  for (const c of refs) {
+    const motor = E.parseEng(motorFile(c.motor));
+    const d = clone(E.DEFAULT_DESIGN);
+    d.body.diameter = c.diameter;
+    d.cdOverride = c.cd;
+    d.launch = { railLength: 1.0, angleDeg: 0, siteAlt: 0, dT: 0 };
+    d.measured = { enabled: true, mass: c.m_dry, cg: 0.3 };
+    const r = E.simulate(d, motor, { dt: 0.001 }).metrics;
+    assert.ok(rel(r.apogee, c.apogee) < 0.005, `${c.motor} ${c.m_dry}: apogee ${r.apogee} vs ${c.apogee}`);
+    assert.ok(rel(r.maxV, c.max_velocity) < 0.005, `vmax ${r.maxV} vs ${c.max_velocity}`);
+    assert.ok(rel(r.tApogee, c.t_apogee) < 0.01, `t_apo ${r.tApogee} vs ${c.t_apogee}`);
+    assert.ok(rel(r.railExitV, c.rail_exit_velocity) < 0.01, `rail ${r.railExitV} vs ${c.rail_exit_velocity}`);
+  }
+});
+
+test('tilting the rail lowers the apogee and adds downrange distance', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  d.launch.angleDeg = 0;
+  const v = E.simulate(d, D9).metrics;
+  d.launch.angleDeg = 15;
+  const t = E.simulate(d, D9).metrics;
+  assert.ok(t.apogee < v.apogee);
+  assert.ok(t.downrange > v.downrange);
+});
+
+test('the recommended delay is the available delay closest to the ideal one', () => {
+  const r = E.simulate(clone(E.DEFAULT_DESIGN), D9).metrics;
+  const best = D9.delayList.reduce((b, x) => (Math.abs(x - r.idealDelay) < Math.abs(b - r.idealDelay) ? x : b));
+  assert.equal(r.delay, best);
+});
+
+test('time step convergence: halving dt changes the apogee by less than 0.1 %', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  const a = E.simulate(d, D9, { dt: 0.002 }).metrics.apogee;
+  const b = E.simulate(d, D9, { dt: 0.001 }).metrics.apogee;
+  assert.ok(rel(a, b) < 1e-3);
+});
+
+// ------------------------------------------------------------ sharing
+test('share links round-trip the whole design', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  d.name = 'Prueba con ñ y acentos á';
+  assert.deepEqual(E.decodeDesign(E.encodeDesign(d)), d);
+});
+
+// ------------------------------------------------------------ recovery, wind, ballast (v0.2)
+test('parachute descent rate matches the drag-equals-weight formula', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  const r = E.simulate(d, D9);
+  const mBo = E.massAt(d, D9, D9.burnTime).m;
+  const rho = E.atmosphere(d.launch.siteAlt + r.recovery.deployAlt / 2).rho;
+  const A = Math.PI * d.recovery.chuteDia ** 2 / 4;
+  assert.ok(rel(r.recovery.descentRate, Math.sqrt(2 * mBo * E.G0 / (rho * d.recovery.chuteCd * A))) < 1e-9);
+  assert.ok(rel(r.recovery.drift, d.launch.wind * r.recovery.deployAlt / r.recovery.descentRate) < 1e-9);
+});
+
+test('deploying at the ideal delay is slower than deploying 2 s late', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  d.launch.angleDeg = 0;
+  const ideal = E.simulate(d, D9).metrics.idealDelay;
+  d.recovery.delay = ideal;
+  const vIdeal = E.simulate(d, D9).recovery.deployV;
+  d.recovery.delay = ideal + 2;
+  const vLate = E.simulate(d, D9).recovery.deployV;
+  assert.ok(vIdeal < 2, `at apogee ${vIdeal}`);
+  assert.ok(vLate > 15, `late ${vLate}`);
+});
+
+test('a bigger parachute lands slower', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  const a = E.simulate(d, D9).recovery.descentRate;
+  d.recovery.chuteDia *= 1.5;
+  assert.ok(E.simulate(d, D9).recovery.descentRate < a);
+});
+
+test('wind angle of attack at rail exit is atan(wind / v_rail)', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  d.launch.wind = 5;
+  const m = E.simulate(d, D9).metrics;
+  assert.ok(Math.abs(m.windAoA - Math.atan(5 / m.railExitV) * 180 / Math.PI) < 1e-9);
+});
+
+test('the suggested nose ballast reaches the target stability margin', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  const mb = E.ballastFor(d, D9, 2.5);
+  assert.ok(mb > 0);
+  d.masses.ballast = mb;
+  assert.ok(Math.abs(E.simulate(d, D9).metrics.stability0 - 2.5) < 1e-6);
+  assert.equal(E.ballastFor(d, D9, 1.0), 0); // already stable enough
+});
