@@ -6,12 +6,13 @@ const $ = (s) => document.querySelector(s);
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const LIB = {
+  generic_f20_demo: { label: 'Generic F20 · demo curve, not a real motor', text: MOTOR_FILES.generic_f20_demo },
   klima_d9_manufacturer_2014: { label: 'Klima D9 · manufacturer data (2014)', text: MOTOR_FILES.klima_d9_manufacturer_2014 },
   klima_d9_holger_2026: { label: 'Klima D9 · Holger test file (2026)', text: MOTOR_FILES.klima_d9_holger_2026 },
 };
-let state = { design: clone(E.DEFAULT_DESIGN), motorKey: 'klima_d9_manufacturer_2014', customEng: null };
+let state = { design: clone(E.DEFAULT_DESIGN), motorKey: 'generic_f20_demo', customEng: null };
 try {
-  const saved = JSON.parse(localStorage.getItem('rocketcraft.v1') || 'null');
+  const saved = JSON.parse(localStorage.getItem('rocketcraft.v2') || 'null');
   if (saved && saved.design && saved.design.nose) state = { ...state, ...saved, design: withDefaults(saved.design) };
 } catch (e) { /* storage unavailable */ }
 
@@ -22,7 +23,7 @@ function withDefaults(d) {
 }
 function motor() {
   if (state.motorKey === 'custom' && state.customEng) {
-    try { return E.parseEng(state.customEng); } catch (e) { state.motorKey = 'klima_d9_manufacturer_2014'; }
+    try { return E.parseEng(state.customEng); } catch (e) { state.motorKey = 'generic_f20_demo'; }
   }
   return E.parseEng(LIB[state.motorKey].text, LIB[state.motorKey].label);
 }
@@ -39,7 +40,7 @@ const TABS = {
     { p: 'nose.thickness', label: 'Wall thickness', min: 0.0004, max: 0.004, step: 0.0001, ...mm, dec: 1 },
   ],
   Body: [
-    { p: 'body.diameter', label: 'Diameter (BT-60 = 41.6 mm)', min: 0.018, max: 0.1, step: 0.0002, ...mm, dec: 1 },
+    { p: 'body.diameter', label: 'Body diameter', min: 0.018, max: 0.1, step: 0.0002, ...mm, dec: 1 },
     { p: 'body.length', label: 'Body tube length', min: 0.1, max: 1.5, step: 0.005, ...mm },
     { sel: 'body.material', label: 'Material', opts: matOpts() },
     { p: 'body.thickness', label: 'Wall thickness', min: 0.0002, max: 0.004, step: 0.0001, ...mm, dec: 1 },
@@ -157,7 +158,7 @@ $('#ctlBody').addEventListener('change', (e) => {
     r.readAsText(t.files[0]);
   }
 });
-$('#resetBtn').addEventListener('click', () => { state.design = clone(E.DEFAULT_DESIGN); state.motorKey = 'klima_d9_manufacturer_2014'; renderControls(); schedule(); });
+$('#resetBtn').addEventListener('click', () => { state.design = clone(E.DEFAULT_DESIGN); state.motorKey = 'generic_f20_demo'; renderControls(); schedule(); });
 
 // ============================================================ simulation loop
 let res = null, M = null, pending = false;
@@ -166,7 +167,7 @@ function run() {
   pending = false;
   M = motor();
   res = E.simulate(state.design, M, { dt: 0.004 });
-  try { localStorage.setItem('rocketcraft.v1', JSON.stringify(state)); } catch (e) { /* ignore */ }
+  try { localStorage.setItem('rocketcraft.v2', JSON.stringify(state)); } catch (e) { /* ignore */ }
   renderBadge(); renderCards(); fillInfo(); drawCharts(); renderPhysics(); buildMesh(); drawView();
 }
 
@@ -467,7 +468,7 @@ $('#dlgLoad').addEventListener('click', () => {
     const o = E.decodeDesign($('#code').value.trim());
     if (!o.design || !o.design.nose) throw new Error('bad');
     state.design = withDefaults(o.design);
-    state.customEng = o.customEng || state.customEng; state.motorKey = o.motorKey in LIB || (o.motorKey === 'custom' && state.customEng) ? o.motorKey : 'klima_d9_manufacturer_2014';
+    state.customEng = o.customEng || state.customEng; state.motorKey = o.motorKey in LIB || (o.motorKey === 'custom' && state.customEng) ? o.motorKey : 'generic_f20_demo';
     dlg.hidden = true; renderControls(); schedule();
   } catch (e) { $('#dlgMsg').textContent = 'That code could not be read.'; }
 });

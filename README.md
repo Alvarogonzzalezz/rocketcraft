@@ -12,7 +12,7 @@ Built as a companion to [solidprop-sizer](https://github.com/Alvarogonzzalezz/So
 | Body | Diameter, length, material, wall thickness, surface finish | Mass, wetted area, friction drag |
 | Fins | 3 or 4 fins; root and tip chord, span, sweep, thickness, position | Fin CP and normal-force slope (Barrowman) |
 | Mass | Recovery mass and position, nose ballast, or the mass and CG you measured on a scale | CG at liftoff and at burnout |
-| Motor | Klima D9 data included, or load any `.eng` file from thrustcurve.org | Impulse, Isp plausibility check, burn time |
+| Motor | Generic demo motor (illustrative curve), Klima D9 data, or any `.eng` file from thrustcurve.org | Impulse, Isp plausibility check, burn time |
 | Flight | Rail length and angle, site altitude, temperature, wind, optional measured Cd | Apogee, max speed and Mach, max g, rail exit speed and angle of attack in the wind |
 | Recovery | Ejection delay (auto or any delay of the motor), parachute diameter and Cd | Speed and altitude when the chute opens, descent rate, wind drift, landing distance, recommended chute size |
 
@@ -69,3 +69,7 @@ Open `dist/index.html` in any browser. The build also writes `docs/index.html`, 
 ## How it was built
 
 Designed and validated by Álvaro González Garre, with Claude (Anthropic) as an AI coding assistant. Every formula is referenced in the Physics tab, and every result is checked against independent references in the test suite.
+
+## Demo rocket
+
+The rocket and the F20 motor that open by default are illustrative examples, not a real kit or a real motor. Enter your own dimensions and load a real `.eng` file for a real flight.

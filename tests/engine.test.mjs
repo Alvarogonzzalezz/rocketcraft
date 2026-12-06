@@ -260,9 +260,9 @@ test('wind angle of attack at rail exit is atan(wind / v_rail)', () => {
 
 test('the suggested nose ballast reaches the target stability margin', () => {
   const d = clone(E.DEFAULT_DESIGN);
-  const mb = E.ballastFor(d, D9, 2.5);
+  const mb = E.ballastFor(d, D9, 3.5);
   assert.ok(mb > 0);
   d.masses.ballast = mb;
-  assert.ok(Math.abs(E.simulate(d, D9).metrics.stability0 - 2.5) < 1e-6);
+  assert.ok(Math.abs(E.simulate(d, D9).metrics.stability0 - 3.5) < 1e-6);
   assert.equal(E.ballastFor(d, D9, 1.0), 0); // already stable enough
 });

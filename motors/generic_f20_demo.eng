@@ -1,0 +1,16 @@
+; Generic F20 demo motor. ILLUSTRATIVE CURVE, NOT A REAL PRODUCT.
+; Made for RocketCraft's demo rocket: typical shape of a small composite motor
+; (fast rise, short peak, long sustain, tail-off). Load a real .eng file for real flights.
+F20 24 70 4-6-8 0.022 0.055 Demo
+0.03 12.0
+0.08 26.0
+0.14 30.0
+0.25 24.5
+0.50 21.5
+0.80 20.5
+1.20 19.8
+1.60 18.8
+1.85 15.0
+1.98 6.0
+2.06 0.0
+;

@@ -192,7 +192,7 @@ footer a{color:inherit}
 <footer>RocketCraft v0.3 · made by Álvaro González Garre with Claude as AI coding assistant · physics shared with <a href="https://github.com/Alvarogonzzalezz/Solidprop-sizer">solidprop-sizer</a></footer>
 
 <script>
-const MOTOR_FILES = {"klima_d9_holger_2026":";New D9 motor May 2026\r\n;Data entered and tested by Holger.\r\nD9 18 70 0-3-5-7 0.009 0.027 Klima \r\n0.0248854 1.0794\r\n0.243025 19.0794\r\n0.42267 9.94432\r\n0.58835 8.4374\r\n0.99840 8.5475\r\n1.24901 8.5432\r\n1.53142 8.4749\r\n1.70644 8.5732\r\n1.93793 8.4951\r\n2.21414 8.1014\r\n2.30268 2.0001\r\n;","klima_d9_manufacturer_2014":"; Raketenmodellbau Klima GmbH\r\n; Official manufacturer thrust data - D9\r\n; Created by Leo Nutz for OpenRocket,\r\n; released into the Public Domain (3/2014)\r\nD9 18 70 0-3-5-7-P 0.0161 0.0271 Klima\r\n   0.04 2.111\r\n   0.116 9.685\r\n   0.213 25.0\r\n   0.286 15.738\r\n   0.329 12.472\r\n   0.369 10.67\r\n   0.42 9.713\r\n   0.495 9.178\r\n   0.597 8.896\r\n   1.711 8.925\r\n   1.826 8.699\r\n   1.917 8.052\r\n   1.975 6.954\r\n   2.206 1.07\r\n   2.242 0.0"};
+const MOTOR_FILES = {"generic_f20_demo":"; Generic F20 demo motor. ILLUSTRATIVE CURVE, NOT A REAL PRODUCT.\n; Made for RocketCraft's demo rocket: typical shape of a small composite motor\n; (fast rise, short peak, long sustain, tail-off). Load a real .eng file for real flights.\nF20 24 70 4-6-8 0.022 0.055 Demo\n0.03 12.0\n0.08 26.0\n0.14 30.0\n0.25 24.5\n0.50 21.5\n0.80 20.5\n1.20 19.8\n1.60 18.8\n1.85 15.0\n1.98 6.0\n2.06 0.0\n;\n","klima_d9_holger_2026":";New D9 motor May 2026\r\n;Data entered and tested by Holger.\r\nD9 18 70 0-3-5-7 0.009 0.027 Klima \r\n0.0248854 1.0794\r\n0.243025 19.0794\r\n0.42267 9.94432\r\n0.58835 8.4374\r\n0.99840 8.5475\r\n1.24901 8.5432\r\n1.53142 8.4749\r\n1.70644 8.5732\r\n1.93793 8.4951\r\n2.21414 8.1014\r\n2.30268 2.0001\r\n;","klima_d9_manufacturer_2014":"; Raketenmodellbau Klima GmbH\r\n; Official manufacturer thrust data - D9\r\n; Created by Leo Nutz for OpenRocket,\r\n; released into the Public Domain (3/2014)\r\nD9 18 70 0-3-5-7-P 0.0161 0.0271 Klima\r\n   0.04 2.111\r\n   0.116 9.685\r\n   0.213 25.0\r\n   0.286 15.738\r\n   0.329 12.472\r\n   0.369 10.67\r\n   0.42 9.713\r\n   0.495 9.178\r\n   0.597 8.896\r\n   1.711 8.925\r\n   1.826 8.699\r\n   1.917 8.052\r\n   1.975 6.954\r\n   2.206 1.07\r\n   2.242 0.0"};
 </script>
 <script>
 // RocketCraft physics engine.
@@ -341,18 +341,18 @@ const NOSE_SHAPES = {
 };
 
 // ---------------------------------------------------------------- default design
-// Example subscale rocket on a BT-60 tube with a Klima D9. Replace with real measurements.
+// Generic demo rocket (illustrative values, not a real kit). Replace with your own measurements.
 const DEFAULT_DESIGN = {
-  name: 'BT-60 · Klima D9 demo',
-  nose: { shape: 'ogive', length: 0.12, thickness: 0.0012, material: 'pla' },
-  body: { diameter: 0.0416, length: 0.38, thickness: 0.0005, material: 'cardboard' },
-  fins: { count: 3, root: 0.08, tip: 0.035, span: 0.055, sweep: 0.045, thickness: 0.002, fromAft: 0.0, material: 'pla' },
-  masses: { recovery: 0.035, recoveryPos: 0.18, ballast: 0.0 },
+  name: 'Demo rocket',
+  nose: { shape: 'ogive', length: 0.15, thickness: 0.0015, material: 'pla' },
+  body: { diameter: 0.05, length: 0.55, thickness: 0.0008, material: 'cardboard' },
+  fins: { count: 3, root: 0.1, tip: 0.04, span: 0.058, sweep: 0.05, thickness: 0.003, fromAft: 0.0, material: 'plywood' },
+  masses: { recovery: 0.045, recoveryPos: 0.22, ballast: 0.0 },
   measured: { enabled: false, mass: 0.09, cg: 0.30 }, // weighed rocket without motor overrides the estimate
   motorOverhang: 0.005,
   finish: 'regular',
   launch: { railLength: 1.0, angleDeg: 5, siteAlt: 10, dT: 0, wind: 3 },
-  recovery: { delay: 'auto', chuteDia: 0.3, chuteCd: 0.75 },
+  recovery: { delay: 'auto', chuteDia: 0.45, chuteCd: 0.75 },
   cdOverride: null,
 };
 
@@ -695,12 +695,13 @@ const $ = (s) => document.querySelector(s);
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const LIB = {
+  generic_f20_demo: { label: 'Generic F20 · demo curve, not a real motor', text: MOTOR_FILES.generic_f20_demo },
   klima_d9_manufacturer_2014: { label: 'Klima D9 · manufacturer data (2014)', text: MOTOR_FILES.klima_d9_manufacturer_2014 },
   klima_d9_holger_2026: { label: 'Klima D9 · Holger test file (2026)', text: MOTOR_FILES.klima_d9_holger_2026 },
 };
-let state = { design: clone(E.DEFAULT_DESIGN), motorKey: 'klima_d9_manufacturer_2014', customEng: null };
+let state = { design: clone(E.DEFAULT_DESIGN), motorKey: 'generic_f20_demo', customEng: null };
 try {
-  const saved = JSON.parse(localStorage.getItem('rocketcraft.v1') || 'null');
+  const saved = JSON.parse(localStorage.getItem('rocketcraft.v2') || 'null');
   if (saved && saved.design && saved.design.nose) state = { ...state, ...saved, design: withDefaults(saved.design) };
 } catch (e) { /* storage unavailable */ }
 
@@ -711,7 +712,7 @@ function withDefaults(d) {
 }
 function motor() {
   if (state.motorKey === 'custom' && state.customEng) {
-    try { return E.parseEng(state.customEng); } catch (e) { state.motorKey = 'klima_d9_manufacturer_2014'; }
+    try { return E.parseEng(state.customEng); } catch (e) { state.motorKey = 'generic_f20_demo'; }
   }
   return E.parseEng(LIB[state.motorKey].text, LIB[state.motorKey].label);
 }
@@ -728,7 +729,7 @@ const TABS = {
     { p: 'nose.thickness', label: 'Wall thickness', min: 0.0004, max: 0.004, step: 0.0001, ...mm, dec: 1 },
   ],
   Body: [
-    { p: 'body.diameter', label: 'Diameter (BT-60 = 41.6 mm)', min: 0.018, max: 0.1, step: 0.0002, ...mm, dec: 1 },
+    { p: 'body.diameter', label: 'Body diameter', min: 0.018, max: 0.1, step: 0.0002, ...mm, dec: 1 },
     { p: 'body.length', label: 'Body tube length', min: 0.1, max: 1.5, step: 0.005, ...mm },
     { sel: 'body.material', label: 'Material', opts: matOpts() },
     { p: 'body.thickness', label: 'Wall thickness', min: 0.0002, max: 0.004, step: 0.0001, ...mm, dec: 1 },
@@ -846,7 +847,7 @@ $('#ctlBody').addEventListener('change', (e) => {
     r.readAsText(t.files[0]);
   }
 });
-$('#resetBtn').addEventListener('click', () => { state.design = clone(E.DEFAULT_DESIGN); state.motorKey = 'klima_d9_manufacturer_2014'; renderControls(); schedule(); });
+$('#resetBtn').addEventListener('click', () => { state.design = clone(E.DEFAULT_DESIGN); state.motorKey = 'generic_f20_demo'; renderControls(); schedule(); });
 
 // ============================================================ simulation loop
 let res = null, M = null, pending = false;
@@ -855,7 +856,7 @@ function run() {
   pending = false;
   M = motor();
   res = E.simulate(state.design, M, { dt: 0.004 });
-  try { localStorage.setItem('rocketcraft.v1', JSON.stringify(state)); } catch (e) { /* ignore */ }
+  try { localStorage.setItem('rocketcraft.v2', JSON.stringify(state)); } catch (e) { /* ignore */ }
   renderBadge(); renderCards(); fillInfo(); drawCharts(); renderPhysics(); buildMesh(); drawView();
 }
 
@@ -1156,7 +1157,7 @@ $('#dlgLoad').addEventListener('click', () => {
     const o = E.decodeDesign($('#code').value.trim());
     if (!o.design || !o.design.nose) throw new Error('bad');
     state.design = withDefaults(o.design);
-    state.customEng = o.customEng || state.customEng; state.motorKey = o.motorKey in LIB || (o.motorKey === 'custom' && state.customEng) ? o.motorKey : 'klima_d9_manufacturer_2014';
+    state.customEng = o.customEng || state.customEng; state.motorKey = o.motorKey in LIB || (o.motorKey === 'custom' && state.customEng) ? o.motorKey : 'generic_f20_demo';
     dlg.hidden = true; renderControls(); schedule();
   } catch (e) { $('#dlgMsg').textContent = 'That code could not be read.'; }
 });

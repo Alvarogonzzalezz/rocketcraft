@@ -144,18 +144,18 @@ export const NOSE_SHAPES = {
 };
 
 // ---------------------------------------------------------------- default design
-// Example subscale rocket on a BT-60 tube with a Klima D9. Replace with real measurements.
+// Generic demo rocket (illustrative values, not a real kit). Replace with your own measurements.
 export const DEFAULT_DESIGN = {
-  name: 'BT-60 · Klima D9 demo',
-  nose: { shape: 'ogive', length: 0.12, thickness: 0.0012, material: 'pla' },
-  body: { diameter: 0.0416, length: 0.38, thickness: 0.0005, material: 'cardboard' },
-  fins: { count: 3, root: 0.08, tip: 0.035, span: 0.055, sweep: 0.045, thickness: 0.002, fromAft: 0.0, material: 'pla' },
-  masses: { recovery: 0.035, recoveryPos: 0.18, ballast: 0.0 },
+  name: 'Demo rocket',
+  nose: { shape: 'ogive', length: 0.15, thickness: 0.0015, material: 'pla' },
+  body: { diameter: 0.05, length: 0.55, thickness: 0.0008, material: 'cardboard' },
+  fins: { count: 3, root: 0.1, tip: 0.04, span: 0.058, sweep: 0.05, thickness: 0.003, fromAft: 0.0, material: 'plywood' },
+  masses: { recovery: 0.045, recoveryPos: 0.22, ballast: 0.0 },
   measured: { enabled: false, mass: 0.09, cg: 0.30 }, // weighed rocket without motor overrides the estimate
   motorOverhang: 0.005,
   finish: 'regular',
   launch: { railLength: 1.0, angleDeg: 5, siteAlt: 10, dT: 0, wind: 3 },
-  recovery: { delay: 'auto', chuteDia: 0.3, chuteCd: 0.75 },
+  recovery: { delay: 'auto', chuteDia: 0.45, chuteCd: 0.75 },
   cdOverride: null,
 };
 
