@@ -36,7 +36,7 @@ button,select,input,textarea{font:inherit;color:inherit}
 </style>
 <header class="top">
   <h1 class="logo"><span class="tape">RocketCraft</span><small>design · simulate · fly</small></h1>
-  <nav class="views" role="tablist"><button role="tab" aria-selected="true" data-view="designer">Workbench</button><button role="tab" aria-selected="false" data-view="physics">The physics</button><button class="act" id="shareBtn">Share</button></nav>
+  <nav class="views" role="tablist"><button role="tab" aria-selected="true" data-view="designer">Workbench</button><button role="tab" aria-selected="false" data-view="launch">Launch sim</button><button role="tab" aria-selected="false" data-view="physics">The physics</button><button class="act" id="shareBtn">Share</button></nav>
 </header>
 
 <div id="designer">
@@ -98,6 +98,7 @@ table.v td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nu
 .card{padding:16px 18px 18px;position:relative}
 .card .row1{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap}
 .card .meta{font-size:13px;color:var(--mute)}
+.act.watch{margin-top:8px;min-height:36px;padding:5px 12px;font-size:14px}
 .stamp{border:3px solid var(--ok);color:var(--ok);border-radius:8px;padding:4px 12px 3px;transform:rotate(-4deg);text-align:center;font-family:"Barlow Condensed",sans-serif;line-height:1.05;max-width:250px}
 .stamp b{display:block;font-size:22px;font-weight:700}
 .stamp span{font-size:13px;font-family:"IBM Plex Sans",sans-serif}
@@ -119,7 +120,7 @@ table.v td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nu
 </style>
   <section class="sheet card" aria-label="Flight card">
     <div class="row1">
-      <div><h2>Flight card</h2><div class="meta" id="fcMeta"></div></div>
+      <div><h2>Flight card</h2><div class="meta" id="fcMeta"></div><button class="act watch" id="watchBtn">▶ Watch it launch</button></div>
       <div class="stamp" id="stamp" data-l="ok"><b>Cleared for launch</b><span>Nominal flight envelope</span></div>
     </div>
     <div class="fc" id="cards"></div>
@@ -131,6 +132,77 @@ table.v td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nu
   </section>
 </main>
 </div>
+
+
+<section id="launch" hidden>
+<style>
+.sky{position:relative;height:clamp(400px,64vh,640px);border-radius:14px;overflow:hidden;background:#cfe1ea;box-shadow:inset 0 0 0 1px rgba(0,0,0,.2)}
+.sky>canvas{position:absolute;inset:0;width:100%;height:100%}
+.lhud{position:absolute;left:16px;top:12px;color:#10233a;pointer-events:none;max-width:calc(100% - 290px)}
+.lhud .name{font:600 24px/1.1 "Barlow Condensed",sans-serif}
+.lhud .dims{font-size:13px;opacity:.85}
+.lread{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.lread span{background:rgba(255,253,247,.82);border-radius:6px;padding:3px 8px;font-size:13px;white-space:nowrap}
+.lread b{font:600 17px "Barlow Condensed",sans-serif}
+.chase{position:absolute;right:14px;top:14px;width:250px;height:250px;border-radius:12px;overflow:hidden;background:#0f2330;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+.chase canvas{width:100%;height:100%;display:block}
+.chase span{position:absolute;left:10px;top:7px;font:600 14px "Barlow Condensed",sans-serif;color:#cfe3ee;letter-spacing:.03em}
+.ff{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:#10233a;color:#fff;border-radius:99px;padding:4px 12px;font-size:13px}
+.transport{position:absolute;left:12px;right:12px;bottom:12px;display:flex;align-items:center;gap:8px;background:rgba(16,35,58,.86);color:#f4efe2;border-radius:10px;padding:7px 10px}
+.transport button,.transport select{background:transparent;border:1.5px solid rgba(244,239,226,.6);border-radius:6px;min-height:38px;min-width:42px;cursor:pointer;color:#f4efe2}
+.transport select option{color:#1d1a15}
+.transport .pbtn{background:var(--orange);border-color:var(--orange);color:#1d1a15;font-size:17px;min-width:56px;font-weight:700}
+.transport button[aria-pressed=true]{background:#f4efe2;color:#10233a}
+.transport input[type=range]{flex:1;accent-color:var(--orange);height:28px}
+.transport .tl{font:600 17px "Barlow Condensed",sans-serif;min-width:66px;text-align:right;font-variant-numeric:tabular-nums}
+@media(max-width:700px){.chase{width:132px;height:132px}.chase span{font-size:11px}.lhud{max-width:calc(100% - 156px);left:12px}.lhud .name{font-size:19px}.lhud .dims{display:none}.lread span{font-size:11.5px;padding:2px 6px}.lread b{font-size:14px}.transport{flex-wrap:wrap;gap:6px;padding:6px 8px;left:8px;right:8px;bottom:8px}.transport button,.transport select{min-height:36px;min-width:36px;padding:0 6px}.transport .pbtn{min-width:46px}.transport .tl{min-width:0;font-size:15px;margin-left:auto}.transport input[type=range]{flex-basis:100%;order:9;height:22px}}
+.presets{display:flex;flex-wrap:wrap;gap:6px;padding:12px 14px 2px}
+.presets button{border:1px solid var(--line);background:var(--kraft2);border-radius:99px;padding:6px 11px;cursor:pointer;font-size:13px;min-height:34px}
+.mini{border:1px solid var(--line);background:var(--paper);border-radius:6px;padding:6px 10px;cursor:pointer;font-size:13px;min-height:34px;margin-top:6px}
+.warnchip{background:color-mix(in srgb,var(--cp) 12%,transparent);color:var(--cp);border-radius:6px;padding:6px 8px;font-size:12.5px;margin:6px 0}
+.pins{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:14px}
+.pins .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:99px;padding:3px 4px 3px 10px;font-size:13px}
+.pins .chip i{width:12px;height:3px;border-radius:2px;display:inline-block}
+.pins .chip button{border:0;background:none;cursor:pointer;font-size:15px;min-width:26px;min-height:26px}
+.fig .cur{position:absolute;top:10px;bottom:24px;width:0;border-left:2px solid var(--orange);pointer-events:none}
+.plots.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:1150px){.plots.two{grid-template-columns:minmax(0,1fr)}}
+</style>
+<div class="matwrap"><div class="sky" id="lstage">
+  <canvas id="lview" aria-label="Animated side view of the launch, with the trajectory, the wind profile and the rocket attitude"></canvas>
+  <div class="lhud"><div class="name" id="lname"></div><div class="dims" id="lsub"></div><div class="lread" id="lread"></div></div>
+  <div class="chase"><canvas id="chase" aria-label="Chase camera: the rocket at its true pitch angle with the relative airflow"></canvas><span>CHASE CAM · TRUE ATTITUDE</span></div>
+  <div class="ff" id="lff" hidden>▶▶ ×10 under the parachute</div>
+  <div class="transport">
+    <button class="pbtn" id="lplay" aria-label="Play">▶</button>
+    <button id="lrestart" aria-label="Back to the start">⟲</button>
+    <input type="range" id="lscrub" min="0" max="1000" value="0" aria-label="Flight time">
+    <span class="tl" id="ltime">T+0.0 s</span>
+    <select id="lspeed" aria-label="Playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+    <button id="lfollow" aria-pressed="false">Follow</button>
+  </div>
+</div></div>
+<main class="bench">
+  <aside class="sheet build" aria-label="Launch conditions">
+    <div class="head"><h2>Launch conditions</h2><span>weather, wind and a stability what-if</span></div>
+    <div class="presets" id="lpresets"></div>
+    <div id="lctl" style="padding:2px 14px"></div>
+  </aside>
+  <section class="sheet card" aria-label="Flight report">
+    <div class="row1">
+      <div><h2>Flight report</h2><div class="meta" id="lmeta"></div></div>
+      <div class="stamp" id="lstamp" data-l="ok"><b></b><span></span></div>
+    </div>
+    <p class="note" id="lstory" style="font-size:14px;color:var(--ink);margin:10px 0 0;max-width:80ch"></p>
+    <div class="fc" id="lcards"></div>
+    <div class="pins" id="lpins"></div>
+    <div class="plots two">
+      <div class="plot"><h3>Angle of attack and pitch</h3><div class="leg">Angle of attack α (orange) and body tilt θ from vertical (ink), degrees, until the parachute opens</div><div class="fig" id="figAlpha"></div></div>
+      <div class="plot"><h3>Margin study</h3><div class="leg" id="sweepLeg">Same rocket, same weather, different static margins: apogee (m, green) and landing distance from the pad (m, grey)</div><div class="fig" id="figSweep"></div></div>
+    </div>
+  </section>
+</main>
+</section>
 
 <style>
 .phys{max-width:1180px;margin:auto;padding:8px max(2.5vw,14px) 40px}
@@ -153,7 +225,7 @@ table.v td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nu
   <div class="fgrid" id="fgrid"></div>
   <div class="sheet fcard" style="margin-top:14px">
     <h3>Checked against independent references</h3>
-    <p class="what">The physics engine runs an automated test suite (29 tests, <code>node --test</code>). The main checks:</p>
+    <p class="what">The physics engine runs an automated test suite (39 tests, <code>node --test</code>). The main checks:</p>
     <table class="v"><tbody>
       <tr><td>Flight solver vs solidprop-sizer, an independent Python simulator (6 cases, two Klima D9 curves)</td><td class="n">within 0.01 %</td></tr>
       <tr><td>Vacuum flight with constant thrust vs the closed-form solution</td><td class="n">&lt; 0.2 %</td></tr>
@@ -161,13 +233,18 @@ table.v td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nu
       <tr><td>Fin normal-force slope vs a hand calculation</td><td class="n">exact</td></tr>
       <tr><td>Parachute descent rate and wind drift vs closed-form formulas</td><td class="n">exact</td></tr>
       <tr><td>Time-step convergence (halving Δt)</td><td class="n">&lt; 0.1 %</td></tr>
+      <tr><td>Launch sim with no wind vs the 2-DOF solver (apogee)</td><td class="n">&lt; 0.3 %</td></tr>
+      <tr><td>Pitch oscillation period vs linear theory (ω<sub>n</sub>, ζ)</td><td class="n">&lt; 12 %</td></tr>
+      <tr><td>Gust intensity and repeatability for the same seed</td><td class="n">within 15 %, identical</td></tr>
+      <tr><td>Drift under the parachute vs the integrated wind</td><td class="n">&lt; 3 %</td></tr>
+      <tr><td>More margin means more weathercocking; CP ahead of CG tumbles</td><td class="n">yes</td></tr>
       <tr><td>Wrong propellant mass in a public D9 file (Isp 233 s for black powder)</td><td class="n">flagged</td></tr>
     </tbody></table>
     <p class="what" style="margin-top:10px">Still to do: compare with OpenRocket for the same rocket, and with altimeter data from a real flight.</p>
   </div>
   <div class="sheet fcard" style="margin-top:14px">
     <h3>Where the model stops</h3>
-    <p class="what" style="margin:0">Subsonic only (warning above Mach 0.8). Wind is used for the angle of attack at the rail and for drift under the parachute, not for weathercocking during the climb. Barrowman ignores body lift, which matters at high angles of attack. The drag build-up is an estimate (about ±15 % on typical hobby rockets): enter a measured Cd if you have one. The parachute is assumed to open fully at once.</p>
+    <p class="what" style="margin:0">Subsonic only (warning above Mach 0.8). The flight card is 2-DOF; weathercocking and gusts are only in the Launch sim, which is planar (wind in the plane of flight, no roll or yaw) and assumes the parachute opens in 0.5 s. Barrowman ignores body lift, which matters at high angles of attack. The drag build-up is an estimate (about ±15 % on typical hobby rockets): enter a measured Cd if you have one. The parachute is assumed to open fully at once.</p>
   </div>
 </section>
 
@@ -189,7 +266,7 @@ footer a{color:inherit}
   <p class="note" id="dlgMsg"></p>
   <div class="row"><button id="dlgClose">Close</button><button id="dlgLoad">Load code</button><button class="pri" id="dlgCopy">Copy code</button></div>
 </div></div>
-<footer>RocketCraft v0.3 · made by Álvaro González Garre with Claude as AI coding assistant · physics shared with <a href="https://github.com/Alvarogonzzalezz/Solidprop-sizer">solidprop-sizer</a></footer>
+<footer>RocketCraft v0.4 · made by Álvaro González Garre with Claude as AI coding assistant · physics shared with <a href="https://github.com/Alvarogonzzalezz/Solidprop-sizer">solidprop-sizer</a></footer>
 
 <script>
 const MOTOR_FILES = /*MOTORS*/;

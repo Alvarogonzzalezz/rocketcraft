@@ -8,15 +8,23 @@ const GAMMA = 1.4;
 
 // ---------------------------------------------------------------- atmosphere
 // ISA troposphere (valid to 11 km, which covers hobby rockets).
-export function atmosphere(hAbs, dT = 0) {
+export function atmosphere(hAbs, dT = 0, pScale = 1, rh = 0) {
   const h = Math.min(Math.max(hAbs, 0), 11000);
   const Tisa = 288.15 - 0.0065 * h;
-  const p = 101325 * Math.pow(Tisa / 288.15, 5.25588);
+  const p = 101325 * pScale * Math.pow(Tisa / 288.15, 5.25588);
   const T = Tisa + dT;
-  const rho = p / (R_AIR * T);
+  // moist air: water vapour (Magnus formula) is lighter than dry air
+  const Tc = T - 273.15;
+  const e = Math.min(Math.max(rh, 0), 100) / 100 * 610.94 * Math.exp((17.625 * Tc) / (Tc + 243.04));
+  const rho = (p - e) / (R_AIR * T) + e / (461.5 * T);
   const a = Math.sqrt(GAMMA * R_AIR * T);
   const mu = (1.458e-6 * Math.pow(T, 1.5)) / (T + 110.4); // Sutherland
-  return { T, p, rho, a, nu: mu / rho };
+  return { T, p, rho, a, e, nu: mu / rho };
+}
+
+// Atmosphere for a launch: site altitude, temperature offset, sea-level pressure (hPa) and humidity (%).
+export function siteAtmosphere(launch, z) {
+  return atmosphere((launch.siteAlt || 0) + z, launch.dT || 0, (launch.pressure ?? 1013.25) / 1013.25, launch.humidity ?? 0);
 }
 
 // ---------------------------------------------------------------- motors (.eng / RASP format)
@@ -154,7 +162,7 @@ export const DEFAULT_DESIGN = {
   measured: { enabled: false, mass: 0.09, cg: 0.30 }, // weighed rocket without motor overrides the estimate
   motorOverhang: 0.005,
   finish: 'regular',
-  launch: { railLength: 1.0, angleDeg: 5, siteAlt: 10, dT: 0, wind: 3 },
+  launch: { railLength: 1.0, angleDeg: 5, siteAlt: 10, dT: 0, wind: 3, pressure: 1013.25, humidity: 50, gust: 'light', terrain: 'open', seed: 1 },
   recovery: { delay: 'auto', chuteDia: 0.45, chuteCd: 0.75 },
   cdOverride: null,
 };
@@ -311,7 +319,7 @@ export function simulate(d, motor, opts = {}) {
     const T = motorThrust(motor, t);
     const { m } = massAt(d, motor, t, g, dry);
     const v = Math.hypot(s.vx, s.vz);
-    const atm = atmosphere(h0 + s.z, d.launch.dT);
+    const atm = siteAtmosphere(d.launch, s.z);
     const dr = dragCoefficient(d, g, Math.max(v, 1e-6), atm, T > 0, motor);
     const D = 0.5 * atm.rho * v * v * dr.cd * g.aRef;
     return { T, m, v, D, atm, dr };
@@ -415,7 +423,7 @@ export function simulate(d, motor, opts = {}) {
   const deployZ = at(out.z, tDeploy), deployV = at(out.v, tDeploy), deployX = at(out.x, tDeploy);
   const mBo = massAt(d, motor, motor.burnTime, g, dry).m;
   const aChute = Math.PI * rec.chuteDia * rec.chuteDia / 4;
-  const rhoDesc = atmosphere(h0 + (Number.isFinite(deployZ) ? deployZ / 2 : 0), d.launch.dT).rho;
+  const rhoDesc = siteAtmosphere(d.launch, Number.isFinite(deployZ) ? deployZ / 2 : 0).rho;
   const descentRate = Math.sqrt((2 * mBo * G0) / (rhoDesc * rec.chuteCd * aChute));
   const descentTime = Number.isFinite(deployZ) ? deployZ / descentRate : NaN;
   const drift = wind * descentTime;
@@ -442,7 +450,7 @@ export function simulate(d, motor, opts = {}) {
       maxV, tMaxV, maxMach: maxM, maxG: maxA / G0,
       windAoA: Number.isFinite(railExitV) ? (Math.atan2(d.launch.wind ?? 0, railExitV) * 180) / Math.PI : NaN,
       idealDelay, delay,
-      cdAtMaxV: dragCoefficient(d, g, Math.max(maxV, 1), atmosphere(h0, d.launch.dT), false, motor).cd,
+      cdAtMaxV: dragCoefficient(d, g, Math.max(maxV, 1), siteAtmosphere(d.launch, 0), false, motor).cd,
     },
   };
 }
@@ -486,4 +494,301 @@ export function ballastFor(d, motor, target = 1.5) {
   if (cg <= xt) return 0;
   if (xt <= xb) return Infinity;
   return (m * (cg - xt)) / (xt - xb);
+}
+
+// ================================================================ 3-DOF launch simulation
+// Planar flight with pitch: position (x downwind, z up), velocity and the pitch angle θ of the body
+// axis measured from the vertical (positive = nose tilted downwind). Used by the animated launch view.
+
+// ---------------------------------------------------------------- wind
+// Mean wind follows a power law with height; turbulence is a sum of sines with a von Kármán-like
+// spectrum, repeatable for a given seed, varying in time and with height.
+export const TERRAINS = {
+  water: { label: 'Open water or beach', p: 0.11 },
+  open: { label: 'Open field, short grass', p: 0.15 },
+  rough: { label: 'Fields with trees and hedges', p: 0.22 },
+  urban: { label: 'Suburbs or near buildings', p: 0.3 },
+};
+export const GUSTS = {
+  none: { label: 'Steady wind', I: 0 },
+  light: { label: 'Light gusts', I: 0.1 },
+  moderate: { label: 'Moderate gusts', I: 0.2 },
+  strong: { label: 'Strong gusts', I: 0.35 },
+};
+
+function mulberry32(a) {
+  return () => {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function windModel(launch) {
+  const w10 = launch.wind || 0;
+  const p = (TERRAINS[launch.terrain] || TERRAINS.open).p;
+  const I = (GUSTS[launch.gust] || GUSTS.none).I;
+  const sigma = I * w10;
+  const rnd = mulberry32(((launch.seed ?? 1) * 2654435761) >>> 0);
+  const N = 14, f0 = 0.03, f1 = 3, fc = 0.12;
+  const comps = [];
+  let var_ = 0;
+  for (let k = 0; k < N; k++) {
+    const f = f0 * Math.pow(f1 / f0, k / (N - 1));
+    const df = f * Math.log(f1 / f0) / (N - 1);
+    const S = 1 / Math.pow(1 + (f / fc) * (f / fc), 5 / 6);
+    const a = Math.sqrt(S * df);
+    var_ += (a * a) / 2;
+    comps.push({ w: 2 * Math.PI * f, kz: (2 * Math.PI * f) / Math.max(w10, 2), a, ph: 2 * Math.PI * rnd() });
+  }
+  const norm = var_ > 0 ? sigma / Math.sqrt(var_) : 0;
+  for (const c of comps) c.a *= norm;
+  const at = (z, t) => {
+    const zz = Math.max(z, 0);
+    const mean = w10 * Math.pow(Math.max(zz, 0.5) / 10, p);
+    let g = 0;
+    if (sigma > 0) for (const c of comps) g += c.a * Math.sin(c.w * t + c.kz * zz + c.ph);
+    return { mean, gust: g, w: mean + g * Math.min(1, (zz + 0.5) / 3) };
+  };
+  return { w10, p, sigma, at };
+}
+
+// ---------------------------------------------------------------- pitch moment of inertia
+// Each part is a rod, tube or plate around its own centre, moved to the rocket CG (parallel axes).
+export function inertiaAt(d, motor, t, g = geometry(d), dry = dryMass(d, g)) {
+  const { m, cg } = massAt(d, motor, t, g, dry);
+  const f = d.fins;
+  const items = massItems(d, g);
+  const self = (it) => {
+    if (it.name === 'Nose cone') return it.m * (g.Ln * g.Ln / 18 + g.R * g.R / 4);
+    if (it.name === 'Body tube') return it.m * (d.body.length * d.body.length / 12 + g.R * g.R / 2);
+    if (it.name === 'Fins') return it.m * (f.root * f.root / 12 + Math.pow(g.R + f.span / 2, 2) / 2);
+    if (it.name === 'Recovery & payload') return it.m * (0.1 * 0.1 / 12 + g.R * g.R / 4);
+    return 0;
+  };
+  let Idry, xDry, mDry;
+  const est = sumMass(items);
+  const IestAboutOwn = items.reduce((s, it) => s + self(it) + it.m * Math.pow(it.x - est.x, 2), 0);
+  if (dry.measured) {
+    // weighed rocket: keep the estimated radius of gyration, scaled to the real mass
+    Idry = (IestAboutOwn / est.m) * dry.m; xDry = dry.x; mDry = dry.m;
+  } else { Idry = IestAboutOwn; xDry = est.x; mDry = est.m; }
+  const mMotor = motor.mTotal - motor.mProp + motorPropMass(motor, t);
+  const xMotor = g.L + d.motorOverhang - motor.length / 2;
+  const rm = motor.diameter / 2;
+  const Imotor = mMotor * (motor.length * motor.length / 12 + rm * rm / 4);
+  const I = Idry + mDry * Math.pow(xDry - cg, 2) + Imotor + mMotor * Math.pow(xMotor - cg, 2);
+  return { I, m, cg };
+}
+
+// Restoring (C1) and damping (C2) coefficients of the linearised pitch equation
+//   I θ'' + C2 θ' + C1 α = 0     (Mandell, Caporaso & Bengen, "Topics in Advanced Model Rocketry")
+export function pitchCoefficients(d, motor, t, V, z = 0, cgShift = 0) {
+  const g = geometry(d);
+  const b = barrowman(d, g);
+  const { I, m, cg: cg0 } = inertiaAt(d, motor, t, g);
+  const cg = cg0 + cgShift;
+  const atm = siteAtmosphere(d.launch, z);
+  const q = 0.5 * atm.rho * V * V;
+  const C1 = q * g.aRef * (b.cnNose * (b.xNose - cg) + b.cnFins * (b.xFins - cg));
+  const C2A = 0.5 * atm.rho * V * g.aRef * (b.cnNose * Math.pow(b.xNose - cg, 2) + b.cnFins * Math.pow(b.xFins - cg, 2));
+  const T = motorThrust(motor, t);
+  const mdot = motor.impulse > 0 ? (motor.mProp * T) / motor.impulse : 0;
+  const C2R = mdot * Math.pow(g.L + d.motorOverhang - cg, 2);
+  const C2 = C2A + C2R;
+  const wn = C1 > 0 ? Math.sqrt(C1 / I) : NaN;
+  const zeta = C1 > 0 ? C2 / (2 * Math.sqrt(C1 * I)) : NaN;
+  return { C1, C2, C2A, C2R, I, m, cg, wn, zeta, fn: wn / (2 * Math.PI) };
+}
+
+// Static margin (calibres) at liftoff that a virtual CG shift produces, and the shift for a target.
+export function cgShiftForMargin(d, motor, target) {
+  const g = geometry(d);
+  const cg0 = massAt(d, motor, 0, g).cg;
+  return barrowman(d, g).xcp - target * d.body.diameter - cg0;
+}
+
+// ---------------------------------------------------------------- the 3-DOF solver
+// opts: dt, cgShift (m, virtual CG move, + = aft), delay (s after burnout, null = no ejection), sample (s)
+export function flySim(d, motor, opts = {}) {
+  const dt = opts.dt ?? 0.002;
+  const sample = opts.sample ?? 0.01;
+  const cgShift = opts.cgShift ?? 0;
+  const g = geometry(d);
+  const dry = dryMass(d, g);
+  const b = barrowman(d, g);
+  const L = d.launch;
+  const wind = windModel(L);
+  const thR = (L.angleDeg * Math.PI) / 180;
+  const ub = [Math.sin(thR), Math.cos(thR)];
+  const rec = d.recovery || DEFAULT_DESIGN.recovery;
+  const delay = opts.delay === undefined ? null : opts.delay;
+  const tEject = delay == null ? Infinity : motor.burnTime + delay;
+  const aChute = (Math.PI * rec.chuteDia * rec.chuteDia) / 4;
+  const CDC = 1.2; // cross-flow drag of a cylinder
+  const sPlan = d.body.diameter * g.L, xPlan = 0.55 * g.L;
+  const xNoz = g.L + d.motorOverhang;
+  // inertia, mass and CG change slowly: tabulate them over the burn
+  const nTab = 60, tab = [];
+  for (let i = 0; i <= nTab; i++) { const tt = (motor.burnTime * i) / nTab; tab.push({ t: tt, ...inertiaAt(d, motor, tt, g, dry) }); }
+  const mi = (t) => {
+    if (t >= motor.burnTime) return tab[nTab];
+    const u = (t / motor.burnTime) * nTab, i = Math.floor(u), f = u - i, A = tab[i], B = tab[i + 1];
+    return { I: A.I + f * (B.I - A.I), m: A.m + f * (B.m - A.m), cg: A.cg + f * (B.cg - A.cg) };
+  };
+
+  // aerodynamic + thrust forces for the free-flying rigid body
+  const rigid = (t, s) => {
+    const T = motorThrust(motor, t);
+    const { I, m, cg: cgTrue } = mi(t);
+    const cg = cgTrue + cgShift;
+    const atm = siteAtmosphere(L, s.z);
+    const W = wind.at(s.z, t).w;
+    const st = Math.sin(s.th), ct = Math.cos(s.th);
+    const bx = st, bz = ct, nx = ct, nz = -st; // body axis and its normal
+    const rx = s.vx - W, rz = s.vz;
+    const V = Math.hypot(rx, rz);
+    const vb = rx * bx + rz * bz, vn = rx * nx + rz * nz;
+    const half = 0.5 * atm.rho;
+    const cd = dragCoefficient(d, g, Math.max(V, 1e-3), atm, T > 0, motor).cd;
+    const Fa = -half * g.aRef * cd * V * vb; // axial drag (sign follows the flow)
+    let Fn = 0, M = 0;
+    for (const [cn, xc] of [[b.cnNose, b.xNose], [b.cnFins, b.xFins]]) {
+      const l = xc - cg; const un = vn - l * s.om; const ub_ = vb; const U = Math.hypot(un, ub_);
+      const F = -half * g.aRef * cn * U * un; Fn += F; M += -l * F;
+    }
+    { // body cross-flow (matters at large angles of attack and while tumbling)
+      const l = xPlan - cg; const un = vn - l * s.om;
+      const F = -half * CDC * sPlan * Math.abs(un) * un; Fn += F; M += -l * F;
+    }
+    const mdot = motor.impulse > 0 ? (motor.mProp * T) / motor.impulse : 0;
+    M += -mdot * Math.pow(xNoz - cg, 2) * s.om; // jet damping
+    const Fx = (T + Fa) * bx + Fn * nx, Fz = (T + Fa) * bz + Fn * nz - m * G0;
+    const alpha = Math.atan2(-vn, vb);
+    return { ax: Fx / m, az: Fz / m, dom: M / I, T, m, V, W, alpha, cg, atm, cd, q: half * V * V };
+  };
+  // on the rail: only motion along the rail; side forces are taken by the rail
+  const onRail = (t, s) => {
+    const T = motorThrust(motor, t);
+    const { m, cg } = mi(t);
+    const atm = siteAtmosphere(L, s.z);
+    const W = wind.at(s.z, t).w;
+    const rx = s.vx - W, rz = s.vz; const V = Math.hypot(rx, rz);
+    const vb = rx * ub[0] + rz * ub[1], vn = rx * ub[1] - rz * ub[0];
+    const cd = dragCoefficient(d, g, Math.max(V, 1e-3), atm, T > 0, motor).cd;
+    const Fa = -0.5 * atm.rho * g.aRef * cd * V * vb;
+    let a = (T + Fa - m * G0 * ub[1]) / m;
+    const vAlong = s.vx * ub[0] + s.vz * ub[1];
+    if (vAlong <= 0 && a < 0) a = 0;
+    return { ax: a * ub[0], az: a * ub[1], dom: 0, T, m, V, W, alpha: Math.atan2(-vn, vb), cg: cg + cgShift, atm, cd, q: 0.5 * atm.rho * V * V };
+  };
+  // under the parachute (point mass, canopy opens over 0.5 s)
+  const chute = (t, s) => {
+    const { m } = mi(t);
+    const atm = siteAtmosphere(L, s.z);
+    const W = wind.at(s.z, t).w;
+    const rx = s.vx - W, rz = s.vz; const V = Math.hypot(rx, rz);
+    const open = Math.min(1, (t - tEject) / 0.5);
+    const CA = rec.chuteCd * aChute * open + 0.5 * g.aRef;
+    const k = (0.5 * atm.rho * CA * V) / m;
+    return { ax: -k * rx, az: -k * rz - G0, dom: 0, T: 0, m, V, W, alpha: 0, cg: mi(t).cg + cgShift, atm, cd: 0, q: 0.5 * atm.rho * V * V };
+  };
+
+  const out = { t: [], x: [], z: [], th: [], om: [], alpha: [], v: [], wind: [], thrust: [], phase: [], sm: [], q: [] };
+  let s = { x: 0, z: 0, vx: 0, vz: 0, th: thR, om: 0 };
+  let t = 0, phase = 'pad';
+  let railExitT = NaN, railExitV = NaN, railAoA = NaN;
+  let apogee = null, prevVz = 0, maxAlpha = 0, tumbled = false, maxV = 0, maxQ = { q: 0, t: 0, V: 0, z: 0 };
+  let deploy = null, landed = null, thBurnout = NaN;
+  let nextSample = 0;
+  const f = (ph) => (ph === 'chute' ? chute : ph === 'free' ? rigid : onRail);
+  const add = (a, k, h) => ({ x: a.x + a.vx * h, z: a.z + a.vz * h, vx: a.vx + k.ax * h, vz: a.vz + k.az * h, th: a.th + a.om * h, om: a.om + k.dom * h, _: 0 });
+  const tMax = opts.tMax ?? 600;
+  while (t < tMax) {
+    const h = phase === 'chute' ? Math.max(dt, 0.01) : dt;
+    const fn = f(phase);
+    const k1 = fn(t, s);
+    if (phase === 'pad') {
+      if (k1.T > k1.m * G0 * ub[1]) phase = 'rail';
+      else if (t > motor.burnTime) break;
+    }
+    if (t >= nextSample - 1e-9) {
+      const sm = (b.xcp - k1.cg) / d.body.diameter;
+      out.t.push(t); out.x.push(s.x); out.z.push(s.z); out.th.push(s.th); out.om.push(s.om); out.alpha.push(phase === 'free' ? k1.alpha : 0);
+      out.v.push(Math.hypot(s.vx, s.vz)); out.wind.push(k1.W); out.thrust.push(k1.T); out.phase.push(phase); out.sm.push(sm); out.q.push(k1.q);
+      nextSample += sample;
+    }
+    const k2 = fn(t + h / 2, add(s, k1, h / 2));
+    const s2 = add(s, k1, h / 2); void s2;
+    const k3 = fn(t + h / 2, add(s, k2, h / 2));
+    const k4 = fn(t + h, add(s, k3, h));
+    const mid = (a, b2, c, d2) => (a + 2 * b2 + 2 * c + d2) / 6;
+    const s1 = add(s, k1, h / 2), s3 = add(s, k2, h / 2), s4 = add(s, k3, h);
+    const ns = {
+      x: s.x + h * mid(s.vx, s1.vx, s3.vx, s4.vx),
+      z: s.z + h * mid(s.vz, s1.vz, s3.vz, s4.vz),
+      vx: s.vx + h * mid(k1.ax, k2.ax, k3.ax, k4.ax),
+      vz: s.vz + h * mid(k1.az, k2.az, k3.az, k4.az),
+      th: s.th + h * mid(s.om, s1.om, s3.om, s4.om),
+      om: s.om + h * mid(k1.dom, k2.dom, k3.dom, k4.dom),
+    };
+    const v = Math.hypot(ns.vx, ns.vz);
+    if (v > maxV) maxV = v;
+    if (phase === 'free' && k1.q > maxQ.q) maxQ = { q: k1.q, t, V: k1.V, z: s.z };
+    if (phase === 'free' && !apogee && k1.V > 10) {
+      const a = Math.abs(k1.alpha); if (a > maxAlpha) maxAlpha = a; if (a > (45 * Math.PI) / 180) tumbled = true;
+    }
+    if (!Number.isFinite(thBurnout) && t + h >= motor.burnTime && phase !== 'pad') thBurnout = ns.th;
+    if (phase === 'rail' && (ns.x * ub[0] + ns.z * ub[1]) >= L.railLength) {
+      phase = 'free'; railExitT = t + h; railExitV = v;
+      const W = wind.at(ns.z, t + h).w; railAoA = Math.atan2(W * ub[1], v - W * ub[0]);
+      ns.om = 0;
+    }
+    if (!apogee && (phase === 'free' || phase === 'chute') && prevVz > 0 && ns.vz <= 0) {
+      const fr = prevVz / (prevVz - ns.vz);
+      apogee = { t: t + fr * h, z: s.z + fr * (ns.z - s.z), x: s.x + fr * (ns.x - s.x) };
+    }
+    if (phase === 'free' && t + h >= tEject) {
+      phase = 'chute'; deploy = { t: t + h, z: ns.z, x: ns.x, v };
+    }
+    prevVz = ns.vz;
+    s = ns; t += h;
+    if (phase !== 'pad' && phase !== 'rail' && s.z <= 0) {
+      landed = { t, x: s.x, v, underChute: phase === 'chute' };
+      out.t.push(t); out.x.push(s.x); out.z.push(0); out.th.push(s.th); out.om.push(0); out.alpha.push(0); out.v.push(v); out.wind.push(wind.at(0, t).w); out.thrust.push(0); out.phase.push(phase); out.sm.push(out.sm[out.sm.length - 1]); out.q.push(0);
+      break;
+    }
+  }
+  const pc = pitchCoefficients(d, motor, Math.min(maxQ.t, motor.burnTime), Math.max(maxQ.V, 1), maxQ.z, cgShift);
+  const cg0 = massAt(d, motor, 0, g, dry).cg + cgShift;
+  const deg = 180 / Math.PI;
+  return {
+    series: out,
+    wind,
+    metrics: {
+      liftedOff: phase !== 'pad',
+      stability0: (b.xcp - cg0) / d.body.diameter,
+      railExitT, railExitV, railAoA: railAoA * deg,
+      apogee: apogee ? apogee.z : NaN, tApogee: apogee ? apogee.t : NaN, xApogee: apogee ? apogee.x : NaN,
+      maxAlpha: maxAlpha * deg, tumbled, maxV,
+      thBurnout: thBurnout * deg, weathercock: (thBurnout - thR) * deg,
+      deploy, landed, landingX: landed ? landed.x : NaN,
+      lawnDart: landed ? !landed.underChute : false,
+      wn: pc.wn, fn: pc.fn, zeta: pc.zeta, C1: pc.C1, C2: pc.C2, I: pc.I, maxQ: maxQ.q, vMaxQ: maxQ.V,
+    },
+  };
+}
+
+// A plain-language summary of a 3-DOF flight.
+export function flightStory(r, d) {
+  const m = r.metrics;
+  if (!m.liftedOff) return { level: 'bad', title: 'Stays on the pad', text: 'The motor cannot lift this rocket.' };
+  if (m.tumbled || m.stability0 < 0) return { level: 'bad', title: 'Tumbles', text: `The angle of attack reached ${m.maxAlpha.toFixed(0)}°: with the CP ahead of (or too close to) the CG, the rocket cannot keep its nose into the airflow.` };
+  if (m.lawnDart) return { level: 'bad', title: 'Hits the ground before ejection', text: 'The parachute never opens. Check the delay or the launch angle.' };
+  const wc = Math.abs(m.weathercock);
+  const into = m.weathercock * Math.sign(d.launch.wind || 1) < 0;
+  if (wc > 15) return { level: 'warn', title: `Weathercocks ${wc.toFixed(0)}° ${into ? 'into the wind' : ''}`.trim(), text: `A stable rocket turns towards the relative wind. With ${m.stability0.toFixed(1)} cal and a ${m.railExitV.toFixed(0)} m/s rail exit, the wind turns it by ${wc.toFixed(0)}°, costing altitude.` };
+  if (m.maxAlpha > 10) return { level: 'warn', title: 'Wobbly climb', text: `Angle of attack up to ${m.maxAlpha.toFixed(0)}°. A faster rail exit, less wind or a little more margin would help.` };
+  return { level: 'ok', title: 'Straight and stable', text: `Max angle of attack ${m.maxAlpha.toFixed(1)}°, weathercocking ${wc.toFixed(1)}°.` };
 }

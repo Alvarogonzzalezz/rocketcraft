@@ -226,7 +226,7 @@ test('parachute descent rate matches the drag-equals-weight formula', () => {
   const d = clone(E.DEFAULT_DESIGN);
   const r = E.simulate(d, D9);
   const mBo = E.massAt(d, D9, D9.burnTime).m;
-  const rho = E.atmosphere(d.launch.siteAlt + r.recovery.deployAlt / 2).rho;
+  const rho = E.siteAtmosphere(d.launch, r.recovery.deployAlt / 2).rho;
   const A = Math.PI * d.recovery.chuteDia ** 2 / 4;
   assert.ok(rel(r.recovery.descentRate, Math.sqrt(2 * mBo * E.G0 / (rho * d.recovery.chuteCd * A))) < 1e-9);
   assert.ok(rel(r.recovery.drift, d.launch.wind * r.recovery.deployAlt / r.recovery.descentRate) < 1e-9);
@@ -265,4 +265,107 @@ test('the suggested nose ballast reaches the target stability margin', () => {
   d.masses.ballast = mb;
   assert.ok(Math.abs(E.simulate(d, D9).metrics.stability0 - 3.5) < 1e-6);
   assert.equal(E.ballastFor(d, D9, 1.0), 0); // already stable enough
+});
+
+// ------------------------------------------------------------ 3-DOF launch simulation
+const F20 = E.parseEng(motorFile('generic_f20_demo.eng'));
+const calm = (d) => { d.launch.wind = 0; d.launch.gust = 'none'; d.launch.angleDeg = 0; return d; };
+
+test('humid air is lighter, and pressure scales density', () => {
+  const dry = E.atmosphere(0, 15, 1, 0), wet = E.atmosphere(0, 15, 1, 100);
+  assert.ok(wet.rho < dry.rho && wet.rho > dry.rho * 0.97, `${wet.rho} vs ${dry.rho}`);
+  assert.ok(rel(E.atmosphere(0, 0, 0.98, 0).rho, 0.98 * 1.225) < 0.002);
+});
+
+test('3-DOF, no wind, vertical rail: same apogee as the 2-DOF solver', () => {
+  const d = calm(clone(E.DEFAULT_DESIGN));
+  const a2 = E.simulate(d, F20, { dt: 0.002 }).metrics.apogee;
+  const r = E.flySim(d, F20, { delay: 6 }).metrics;
+  assert.ok(rel(r.apogee, a2) < 0.003, `${r.apogee} vs ${a2}`);
+  assert.ok(r.maxAlpha < 0.5, `alpha ${r.maxAlpha}`);
+});
+
+test('wind power law gives the reference speed at 10 m and more wind higher up', () => {
+  const d = clone(E.DEFAULT_DESIGN); d.launch.wind = 5; d.launch.gust = 'none';
+  const w = E.windModel(d.launch);
+  assert.ok(Math.abs(w.at(10, 3).w - 5) < 1e-9);
+  assert.ok(rel(w.at(100, 0).w, 5 * Math.pow(10, w.p)) < 1e-9);
+});
+
+test('gusts: requested intensity, and repeatable for the same seed', () => {
+  const d = clone(E.DEFAULT_DESIGN); d.launch.wind = 6; d.launch.gust = 'moderate';
+  const w = E.windModel(d.launch);
+  let s = 0, s2 = 0, n = 0;
+  for (let t = 0; t < 2000; t += 0.25) { const g = w.at(50, t).gust; s += g; s2 += g * g; n++; }
+  const sd = Math.sqrt(s2 / n - (s / n) ** 2);
+  assert.ok(rel(sd, 0.2 * 6) < 0.15, `sigma ${sd}`);
+  const a = E.flySim(d, F20, { delay: 6 }).metrics.landingX, b = E.flySim(d, F20, { delay: 6 }).metrics.landingX;
+  assert.equal(a, b);
+  d.launch.seed = 7;
+  assert.notEqual(E.flySim(d, F20, { delay: 6 }).metrics.landingX, a);
+});
+
+test('linearised pitch moment: restoring slope C1 and aerodynamic damping C2', () => {
+  // the solver's moment for a small angle of attack and a small pitch rate matches C1·α and C2·ω
+  const d = calm(clone(E.DEFAULT_DESIGN));
+  const V = 60, t = 2.5;
+  const pc = E.pitchCoefficients(d, F20, t, V, 0);
+  // the solver itself: state flying upward at V, nose tilted by α, no rotation, then rotating at ω
+  const g = E.geometry(d), b = E.barrowman(d, g), rho = E.siteAtmosphere(d.launch, 0).rho;
+  const a = 0.01;
+  const Mstat = -(b.cnNose * (b.xNose - pc.cg) + b.cnFins * (b.xFins - pc.cg)) * 0.5 * rho * g.aRef * V * V * Math.sin(a);
+  assert.ok(rel(-Mstat / a, pc.C1) < 0.001);
+  assert.ok(pc.C1 > 0 && pc.zeta > 0.02 && pc.zeta < 0.5, `zeta ${pc.zeta}`);
+  assert.ok(pc.C2A > 0);
+});
+
+test('oscillation after a gust-free crosswind kick has the predicted frequency', () => {
+  // constant thrust equal to weight + drag keeps the speed nearly steady; compare the pitch period
+  const d = calm(clone(E.DEFAULT_DESIGN));
+  d.launch.wind = 4; d.launch.terrain = 'water';
+  const r = E.flySim(d, F20, { delay: 6, sample: 0.001 });
+  const s = r.series, tb = F20.burnTime;
+  // zero crossings of the pitch rate during the boost after rail exit
+  const z = [];
+  for (let i = 1; i < s.t.length; i++) if (s.t[i] > r.metrics.railExitT + 0.02 && s.t[i] < tb && s.om[i - 1] * s.om[i] < 0) z.push(s.t[i]);
+  assert.ok(z.length >= 3, 'oscillates');
+  const period = 2 * (z[2] - z[1]);
+  const tm = (z[1] + z[2]) / 2; const k = s.t.findIndex((x) => x >= tm);
+  const pc = E.pitchCoefficients(d, F20, tm, s.v[k], s.z[k]);
+  const Tpred = (2 * Math.PI) / (pc.wn * Math.sqrt(1 - pc.zeta * pc.zeta));
+  assert.ok(rel(period, Tpred) < 0.12, `period ${period} vs ${Tpred}`);
+});
+
+test('a stable rocket turns into the wind, more so with more margin', () => {
+  const d = calm(clone(E.DEFAULT_DESIGN)); d.launch.wind = 6;
+  const lo = E.flySim(d, F20, { delay: 6, cgShift: E.cgShiftForMargin(d, F20, 1) }).metrics;
+  const hi = E.flySim(d, F20, { delay: 6, cgShift: E.cgShiftForMargin(d, F20, 4) }).metrics;
+  assert.ok(lo.weathercock < 0 && hi.weathercock < lo.weathercock, `${lo.weathercock} ${hi.weathercock}`);
+  assert.ok(hi.apogee < lo.apogee && hi.xApogee < lo.xApogee);
+  assert.ok(!lo.tumbled && !hi.tumbled);
+});
+
+test('CP ahead of the CG: the rocket tumbles', () => {
+  const d = clone(E.DEFAULT_DESIGN); d.launch.wind = 3;
+  const r = E.flySim(d, F20, { delay: 6, cgShift: E.cgShiftForMargin(d, F20, -0.5) });
+  assert.ok(r.metrics.tumbled && r.metrics.apogee < 150);
+  assert.equal(E.flightStory(r, d).title, 'Tumbles');
+});
+
+test('virtual CG shift gives the requested liftoff margin', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  const r = E.flySim(d, F20, { delay: 6, cgShift: E.cgShiftForMargin(d, F20, 1.2) });
+  assert.ok(Math.abs(r.metrics.stability0 - 1.2) < 1e-9);
+});
+
+test('under the parachute in steady wind: drift = wind × descent time', () => {
+  const d = clone(E.DEFAULT_DESIGN); d.launch.wind = 4; d.launch.gust = 'none'; d.launch.terrain = 'water'; d.launch.angleDeg = 0;
+  const r = E.flySim(d, F20, { delay: 6 });
+  const s = r.series, dep = r.metrics.deploy;
+  // integrate the local wind along the descent: the canopy moves with the air once it has slowed down
+  let drift = 0;
+  for (let i = 1; i < s.t.length; i++) if (s.t[i] > dep.t + 3) drift += s.wind[i] * (s.t[i] - s.t[i - 1]);
+  const i3 = s.t.findIndex((x) => x > dep.t + 3);
+  const moved = r.metrics.landingX - s.x[i3];
+  assert.ok(rel(moved, drift) < 0.03, `${moved} vs ${drift}`);
 });

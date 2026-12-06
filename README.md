@@ -16,6 +16,16 @@ Built as a companion to [solidprop-sizer](https://github.com/Alvarogonzzalezz/So
 | Flight | Rail length and angle, site altitude, temperature, wind, optional measured Cd | Apogee, max speed and Mach, max g, rail exit speed and angle of attack in the wind |
 | Recovery | Ejection delay (auto or any delay of the motor), parachute diameter and Cd | Speed and altitude when the chute opens, descent rate, wind drift, landing distance, recommended chute size |
 
+### Launch sim (v0.4)
+
+Press play and watch the flight: a side view of the whole trajectory (or a follow camera) with the wind profile, plus a chase camera that shows the rocket at its true pitch angle with the airflow, CG, CP and angle of attack.
+
+- **Stability what-if:** drag the static margin from −1 to 6 calibres (the CG is moved on paper) and see the rocket wobble, weathercock or tumble.
+- **Wind:** speed at 10 m, gusts (none to strong, repeatable pattern), terrain that sets how the wind grows with height.
+- **Weather:** temperature, sea-level pressure, humidity, site altitude; presets from "Calm morning" to "At the wind limit" (NAR/Tripoli 20 mph warning).
+- **Compare:** pin up to three flights; they replay as ghosts next to yours.
+- **Margin study:** apogee and landing distance for margins from 0.25 to 6 cal in the same weather.
+
 If the rocket is unstable, RocketCraft tells you how much nose ballast reaches 1.5 calibres. Designs can be shared as a short code (Share design button) and are remembered in the browser.
 
 ## Physics (summary)
@@ -25,11 +35,13 @@ If the rocket is unstable, RocketCraft tells you how much nose ballast reaches 1
 - **Mass model:** thin shells and plates of the chosen material; propellant burns in proportion to delivered impulse.
 - **Drag:** subsonic component build-up: turbulent skin friction limited by surface roughness, base drag (reduced while the motor fires), fin leading and trailing edges, conical nose pressure drag.
 - **Trajectory:** 2-DOF point mass, launch rail constraint, flight aligned with the velocity vector, ISA atmosphere, RK4 integration, continued past apogee until ejection.
+- **Launch sim (3-DOF):** x, z and pitch. Nose and fins each get a normal force CNα·½ρA|u|u_n from their local airflow (wind plus the rocket's own rotation), body cross-flow drag for large angles, jet damping; mass, CG and pitch inertia from the parts and the burning motor. Rail, free flight and parachute phases, RK4 with Δt = 2 ms.
+- **Wind and weather:** power-law wind profile (exponent by terrain), gusts as a seeded sum of sines with a von Kármán-like spectrum, moist-air density (Magnus formula), pressure scaling.
 - **Recovery:** descent rate where parachute drag equals weight, drift = wind × descent time, angle of attack at rail exit = atan(wind / rail speed).
 
 ## Verification
 
-`npm test` runs 29 tests (`node --test`). Key results:
+`npm test` runs 39 tests (`node --test`). Key results:
 
 | Check | Result |
 |---|---|
@@ -40,6 +52,11 @@ If the rocket is unstable, RocketCraft tells you how much nose ballast reaches 1
 | Time-step convergence (halving Δt) | < 0.1 % change in apogee |
 | Parachute descent rate and wind drift vs closed-form formulas | exact |
 | Suggested nose ballast reaches the target margin when applied | within 1e-6 cal |
+| Launch sim with no wind vs the 2-DOF solver | apogee within 0.3 % |
+| Pitch oscillation period vs linear theory (ω_n = √(C1/I), ζ) | within 12 % |
+| Gust intensity and repeatability | σ within 15 %, same seed gives the same flight |
+| Parachute drift vs the integrated wind along the descent | within 3 % |
+| Weathercocking grows with margin; CP ahead of CG tumbles | yes |
 | Public D9 file with a wrong propellant mass (9 g, Isp 233 s for black powder) | flagged |
 
 `tests/make_reference.py` regenerates the solidprop-sizer reference cases.
@@ -48,7 +65,7 @@ If the rocket is unstable, RocketCraft tells you how much nose ballast reaches 1
 
 ## Limits
 
-Subsonic only (warning above Mach 0.8). No wind or weathercocking. Barrowman ignores body lift. The drag estimate is typically within about ±15 % for hobby rockets; enter a measured Cd if you have one. The parachute is assumed to open fully at once, and the wind is constant with height and only used for drift and rail angle of attack (no weathercocking in the trajectory).
+Subsonic only (warning above Mach 0.8). The flight card uses the 2-DOF solver; weathercocking and gusts are in the Launch sim, which is planar (wind in the plane of flight, no roll or yaw). Barrowman ignores body lift. The drag estimate is typically within about ±15 % for hobby rockets; enter a measured Cd if you have one. In the Launch sim the parachute opens in 0.5 s; on the flight card it opens at once.
 
 ## Run it
 
