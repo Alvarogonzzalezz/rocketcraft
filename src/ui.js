@@ -449,7 +449,7 @@ function renderPhysics() {
     ['Launch sim: pitch dynamics (3-DOF)', 'In the launch sim the rocket can rotate. Nose and fins each get a normal force from the local airflow, which includes the wind and the rocket’s own rotation; that is what makes a stable rocket turn into the wind and damps its oscillation. The exhaust adds jet damping.',
       ['I θ̈ = Σ −l<sub>i</sub> · ½ ρ A<sub>ref</sub> C<sub>Nα,i</sub> |u<sub>i</sub>| u<sub>n,i</sub> − ṁ l<sub>noz</sub>² θ̇', 'u<sub>n,i</sub> = (v − w)·n̂ − l<sub>i</sub> θ̇', 'linearised: I θ̈ + C<sub>2</sub> θ̇ + C<sub>1</sub> α = 0, ω<sub>n</sub> = √(C<sub>1</sub>/I), ζ = C<sub>2</sub> / 2√(C<sub>1</sub> I)'],
       fr ? [['I', `${(fr.metrics.I * 1e4).toFixed(1)} kg·cm²`], ['f<sub>n</sub> at max q', `${fr.metrics.fn.toFixed(1)} Hz`], ['ζ', fr.metrics.zeta.toFixed(2)], ['weathercocking', `${Math.abs(fr.metrics.weathercock).toFixed(1)}°`]] : [['open the Launch sim', 'to see values']]],
-    ['Imperfections and rail tip-off', 'Real rockets get small kicks that the fins must correct. The thrust can be slightly off the axis (bench tests on small F motors measured 0–4°, worst at ignition) and fins can be glued a little crooked. When the front rail guide leaves the rail, the rocket pivots about the aft guide for a moment. With a low margin these kicks steer the rocket; with a high margin it corrects fast but turns into the wind.',
+    ['Imperfections and rail tip-off', 'Real rockets get small kicks that the fins must correct. The thrust can be slightly off the axis (bench tests on small F motors measured 0–4°, worst at ignition) and fins can be glued a little crooked. When the front rail guide leaves the rail, the rocket pivots about the aft guide for a moment. With a low margin these kicks steer the rocket; with a high margin it corrects fast but turns into the wind. In the stability what-if the margin is reached the way you would build it: nose weight to raise it, tail weight to lower it, so the extra mass and inertia are flown too.',
       ['M<sub>thrust</sub> = −l<sub>noz</sub> T sin δ(t), δ(t) = δ<sub>0</sub> (1 + e<sup>−t/0.15 s</sup>)', 'F<sub>fins</sub> += ½ ρ A C<sub>Nα,fins</sub> V² sin ε / 2', 'tip-off: (I + m l<sub>g</sub>²) θ̈ = m g sin θ · l<sub>g</sub> + M<sub>aero</sub>'],
       fr ? [['δ<sub>0</sub>', `${fr.metrics.build.thrustMis}°`], ['ε', `${fr.metrics.build.finMis}°`], ['tip-off rate', `${Math.abs(fr.metrics.tipOffRate).toFixed(1)}°/s`]] : [['open the Launch sim', 'to see values']]],
     ['Parachute opening', 'The chute comes out at burnout + delay, wherever the rocket is. The canopy fills in a time set by the fill constant (about 8 for a flat circular canopy); its area grows as the square of time. If the drag during opening exceeds what the canopy and cord can take, it tears and keeps only a scrap of its drag.',
@@ -463,7 +463,7 @@ function renderPhysics() {
 }
 
 // ============================================================ launch simulation (3-DOF, animated)
-Object.assign(E, { dispersion, outcomeOf, OUTCOMES, flySim, flightStory, windModel, cgShiftForMargin, pitchCoefficients, siteAtmosphere, TERRAINS, GUSTS });
+Object.assign(E, { marginBallast, addMass, dispersion, outcomeOf, OUTCOMES, flySim, flightStory, windModel, cgShiftForMargin, pitchCoefficients, siteAtmosphere, TERRAINS, GUSTS });
 const PRESETS = {
   calm: { label: 'Calm morning', wind: 1, gust: 'none', tC: 14, pressure: 1022, humidity: 75 },
   breezy: { label: 'Breezy', wind: 5, gust: 'light', tC: 20, pressure: 1015, humidity: 55 },
@@ -477,7 +477,7 @@ const setTempC = (c) => { state.design.launch.dT = c + 273.15 - tIsa(state.desig
 const simUI = { margin: null, follow: false };
 const pins = [];
 const PIN_COLORS = ['#7b5ea7', '#1c7c8c', '#a0522d'];
-let fr = null, frCalm = null, frPerfect = null, simDirty = true, simPending = false;
+let fr = null, frCalm = null, frPerfect = null, frDesign = null, simDirty = true, simPending = false;
 const play = { t: 0, on: false, speed: 1, last: 0 };
 const R2D = 180 / Math.PI;
 const wrapDeg = (a) => { const x = ((a * 180 / Math.PI) % 360 + 540) % 360 - 180; return x; };
@@ -534,12 +534,21 @@ function renderLaunchControls() {
   }).join('') + `<div id="lwarn"></div><div id="lair"></div>`;
   noteLaunch();
 }
+// How a study margin is reached for real: nose weight to raise it, tail weight to lower it.
+function study(d = state.design, mo = M, target = simUI.margin) {
+  if (target == null) return { ballast: null, cgShift: 0 };
+  const b = E.marginBallast(d, mo, target);
+  if (Number.isFinite(b.m) && b.m < 5) return { ballast: b, cgShift: 0 };
+  return { ballast: null, cgShift: E.cgShiftForMargin(d, mo, target), impossible: true };
+}
 function noteLaunch() {
   const n = $('#lmNote'); if (!n) return;
   if (simUI.margin == null) n.textContent = 'Your design. Drag to study another margin.';
   else {
-    const sh = E.cgShiftForMargin(state.design, M, simUI.margin);
-    n.textContent = `Study mode: the CG is moved ${Math.abs(sh * 1000).toFixed(0)} mm ${sh > 0 ? 'aft' : 'forward'} on paper; mass and inertia stay the same. To build it, use nose ballast or the fins on the Workbench.`;
+    const st = study(), m0 = E.massAt(state.design, M, 0).m;
+    n.textContent = st.impossible ? 'No amount of weight reaches this margin: the CG would have to sit ahead of the nose. Shown with the CG moved on paper.'
+      : st.ballast.m === 0 ? 'Same as your design.'
+      : `To get it for real you add ${(st.ballast.m * 1000).toFixed(0)} g of ${st.ballast.where === 'nose' ? 'nose weight' : 'tail weight near the motor'}: liftoff mass ${(m0 * 1000).toFixed(0)} → ${((m0 + st.ballast.m) * 1000).toFixed(0)} g. The simulation flies that heavier rocket.`;
   }
   const w = state.design.launch.wind;
   $('#lwarn').innerHTML = w > 8.9 ? `<div class="warnchip">Above 20 mph (8.9 m/s): the NAR and Tripoli safety codes do not allow a launch in this wind.</div>` : '';
@@ -573,13 +582,14 @@ function scheduleSim() { simDirty = true; if (!$('#launch').hidden && !simPendin
 function runSim(keepStudy = false) {
   simPending = false; if (!res || !M) return; simDirty = false;
   const d = state.design;
-  const shift = simUI.margin == null ? 0 : E.cgShiftForMargin(d, M, simUI.margin);
+  const S = study(d, M);
   const delay = res.recovery.delayUsed;
-  fr = E.flySim(d, M, { delay, cgShift: shift });
+  fr = E.flySim(d, M, { delay, ...S });
   const dc = clone(d); dc.launch.wind = 0; dc.launch.gust = 'none';
-  frCalm = E.flySim(dc, M, { delay, cgShift: shift, sample: 0.05 });
+  frCalm = E.flySim(dc, M, { delay, ...S, sample: 0.05 });
   const dp = clone(d); dp.build = { thrustMis: 0, finMis: 0 };
-  frPerfect = E.flySim(dp, M, { delay, cgShift: shift, sample: 0.05 });
+  frPerfect = E.flySim(dp, M, { delay, ...S, sample: 0.05 });
+  frDesign = simUI.margin == null ? null : E.flySim(dp, M, { delay, sample: 0.05 });
   fr.label = `${fr.metrics.stability0.toFixed(1)} cal · ${d.launch.wind} m/s`;
   fr.d = clone(d);
   const tEnd = fr.series.t[fr.series.t.length - 1];
@@ -608,10 +618,10 @@ function renderReport() {
   const wcWind = frPerfect && !frPerfect.metrics.tumbled ? Math.abs(frPerfect.metrics.weathercock) : NaN;
   const depLine = dep ? (dep.beforeApogee ? `still climbing at ${n(dep.vz)} m/s, ${n(m.apogee - dep.z)} m below apogee` : `falling, ${n(Math.max(0, m.tApogee >= 0 ? dep.t - m.tApogee : 0), 1)} s after apogee`) : 'never: lands first';
   const cards = [
-    { c: smC, t: 'Static margin', v: `${n(m.stability0, 2)} cal`, s: simUI.margin == null ? 'your design at liftoff' : 'study value (CG moved on paper)' },
+    { c: smC, t: 'Static margin', v: `${n(m.stability0, 2)} cal`, s: simUI.margin == null ? 'your design at liftoff' : m.ballast ? `+${(m.ballast.m * 1000).toFixed(0)} g ${m.ballast.where} weight · ${(m.mass0 * 1000).toFixed(0)} g at liftoff` : 'study value (CG moved on paper)' },
     { c: aC, t: 'Max angle of attack', v: m.tumbled ? 'tumbled' : `${n(m.maxAlpha, 1)}°`, s: `rail exit ${n(m.railExitV, 1)} m/s · tip-off ${n(Math.abs(m.tipOffRate), 0)}°/s` },
     { c: wcAbs > 15 ? 'warn' : '', t: 'Turn off the rail line', v: m.tumbled ? '–' : `${n(wcAbs, 1)}°`, s: m.tumbled ? 'no stable attitude' : `at burnout, ${into ? 'into the wind' : 'downwind'} · ${n(wcWind, 0)}° of it from wind alone` },
-    { t: 'Apogee', v: `${n(m.apogee)} m`, s: `${dA >= 0 ? '+' : ''}${n(dA)} m vs no wind · ${n(Math.abs(m.xApogee))} m ${m.xApogee < 0 ? 'upwind' : 'downwind'}` },
+    { t: 'Apogee', v: `${n(m.apogee)} m`, s: frDesign ? `${n(m.apogee - frDesign.metrics.apogee)} m vs your design · ${n(dA)} m from the wind` : `${dA >= 0 ? '+' : ''}${n(dA)} m vs no wind · ${n(Math.abs(m.xApogee))} m ${m.xApogee < 0 ? 'upwind' : 'downwind'}` },
     { t: 'Pitch oscillation', v: Number.isFinite(m.fn) ? `${n(m.fn, 1)} Hz` : '–', s: Number.isFinite(m.zeta) ? `damping ratio ζ ${n(m.zeta, 2)} at max q` : 'no restoring moment' },
     { c: !dep ? 'bad' : dep.vRel > 25 ? 'warn' : 'ok', t: 'Ejection', v: dep ? `${n(dep.vRel)} m/s` : '–', s: dep ? `T+${n(dep.t, 1)} s · ${depLine}` : depLine },
     { c: m.torn ? 'bad' : sh.F > 0.6 * m.strength ? 'warn' : 'ok', t: 'Opening shock', v: dep ? `${n(sh.F)} N` : '–', s: m.torn ? `over the ${m.strength} N limit: chute torn` : dep ? `${n(sh.g)} g · limit ${m.strength} N · fills in ${n(dep.tFill, 2)} s` : '' },
@@ -661,13 +671,15 @@ let sweepTok = 0, disp = null;
 const SWEEP_M = [-0.25, 0, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6], SWEEP_N = 10;
 function queueSweep() {
   const tok = ++sweepTok; const d = clone(state.design), mo = M, delay = res.recovery.delayUsed;
-  const shift = simUI.margin == null ? 0 : E.cgShiftForMargin(d, mo, simUI.margin);
+  const S = study(d, mo);
+  const dp0 = clone(d); dp0.build = { thrustMis: 0, finMis: 0 }; dp0.launch.gust = 'none';
+  const ref = E.flySim(dp0, mo, { delay, sample: 0.05 }).metrics.apogee; // your design, perfect flight
   disp = null; renderDisp(null);
   $('#sweepLeg').textContent = 'Launching every margin 10 times…';
   const out = [];
   const stepDisp = (k, acc) => { // first: 20 launches of the current rocket
     if (tok !== sweepTok) return;
-    const r = E.dispersion(d, mo, { n: 5, seed0: 1 + k * 5, delay, cgShift: shift });
+    const r = E.dispersion(d, mo, { n: 5, seed0: 1 + k * 5, delay, ...S, ref });
     acc.ref = r.ref; acc.runs.push(...r.runs);
     if (acc.runs.length < 20) setTimeout(() => stepDisp(k + 1, acc), 0);
     else { acc.count = Object.fromEntries(Object.keys(E.OUTCOMES).map((o) => [o, acc.runs.filter((x) => x.outcome === o).length])); disp = acc; renderDisp(acc); drawLaunch(); setTimeout(stepSweep, 0); }
@@ -675,7 +687,7 @@ function queueSweep() {
   const stepSweep = () => {
     if (tok !== sweepTok) return;
     const sm = SWEEP_M[out.length];
-    const r = E.dispersion(d, mo, { n: SWEEP_N, delay, cgShift: E.cgShiftForMargin(d, mo, sm), seed0: 101 });
+    const r = E.dispersion(d, mo, { n: SWEEP_N, delay, ...study(d, mo, sm), seed0: 101, ref });
     out.push({ sm, ...r.count });
     $('#sweepLeg').textContent = `Launching every margin ${SWEEP_N} times… ${out.length}/${SWEEP_M.length}`;
     if (out.length < SWEEP_M.length) setTimeout(stepSweep, 0); else drawSweep(out);
@@ -684,7 +696,7 @@ function queueSweep() {
 }
 function drawSweep(out) {
   const cur = fr.metrics.stability0, pct = (k) => out.map((o) => (100 * o[k]) / SWEEP_N);
-  $('#sweepLeg').innerHTML = `Each margin launched ${SWEEP_N} times in this weather, with random gusts and imperfections: <b style="color:#2f8a5f">good flights</b>, <b style="color:#c98a1b">veered or low</b>, <b>crashed</b> (%).`;
+  $('#sweepLeg').innerHTML = `Each margin reached with real nose or tail weight and launched ${SWEEP_N} times in this weather, with random gusts and imperfections: <b style="color:#2f8a5f">good flights</b>, <b style="color:#c98a1b">veered or low</b>, <b>crashed</b> (%).`;
   chart($('#figSweep'), { label: 'Chance of each outcome versus static margin', x: out.map((o) => o.sm), xMin: SWEEP_M[0],
     y: [{ d: pct('good'), c: '#2f8a5f' }, { d: pct('veer'), c: '#c98a1b' }, { d: pct('crash'), c: '#1d1a15' }], yRange: [0, 100],
     vlines: [[1, '1 cal'], [Math.min(Math.max(cur, SWEEP_M[0]), 6), 'you', 1]] });
@@ -772,12 +784,12 @@ function paintRocket(g2, sh, x, y, th, cgPx, thrustFrac, ghost) {
   if (!ghost) { g2.fillStyle = sh.colors.nose; g2.fill(sh.nose); }
   g2.restore();
 }
-function paintChute(g2, x, y, ang, size, color, open = 1, torn = 0) {
+function paintChute(g2, x, y, ang, size, color, open = 1, torn = 0, lineCol = 'rgba(16,35,58,.6)') {
   // canopy on the far side of the relative airflow (ang: screen angle of the line rocket -> canopy)
   const r = size * Math.sqrt(Math.max(open, 0.04));
   const reach = size * 1.6 + (1 - Math.min(open, 1)) * size * 1.2;
   const cx = x + Math.sin(ang) * reach, cy = y - Math.cos(ang) * reach;
-  g2.strokeStyle = 'rgba(16,35,58,.6)'; g2.lineWidth = 1;
+  g2.strokeStyle = lineCol; g2.lineWidth = 1;
   for (const s of [-1, -0.4, 0.4, 1]) { g2.beginPath(); g2.moveTo(x, y); g2.lineTo(cx + Math.cos(ang) * r * s, cy + Math.sin(ang) * r * s); g2.stroke(); }
   g2.save(); g2.translate(cx, cy); g2.rotate(ang);
   if (torn) {
@@ -910,7 +922,7 @@ function drawLaunch(now = performance.now()) {
   for (const pn of pins) {
     const q = sAt(pn.fr, play.t); const sh = rocketShape(g2, pn.fr.d, 26, { ...COLS, ghost: pn.color + 'aa' });
     if (q.phase === 'chute') paintChute(g2, X(q.x), Z(q.z), q.chuteAng, 9, pn.color + '88', q.open, q.torn);
-    paintRocket(g2, sh, X(q.x), Z(q.z), q.th, sh.L / 2, q.T > 0 ? q.T / M.maxThrust : 0, true);
+    paintRocket(g2, sh, X(q.x), Z(q.z), q.phase === 'chute' ? q.chuteAng : q.th, q.phase === 'chute' ? 0 : sh.L / 2, q.T > 0 ? q.T / M.maxThrust : 0, true);
     g2.fillStyle = pn.color; g2.font = '600 12px "Barlow Condensed",sans-serif'; g2.textAlign = 'left'; g2.fillText(pn.label, X(q.x) + 14, Z(q.z) - 10);
   }
   // the rocket (drawn larger than life on the overview)
@@ -918,7 +930,7 @@ function drawLaunch(now = performance.now()) {
   const sh = rocketShape(g2, d, len, COLS);
   const cgA = E.barrowman(d).xcp - p.sm * d.body.diameter; const cgPx = cgA * sh.k;
   if (p.phase === 'chute') paintChute(g2, X(p.x), Z(p.z), p.chuteAng, 14, p.torn ? '#d7261e' : '#ff6a13', p.open, p.torn);
-  paintRocket(g2, sh, X(p.x), Z(p.z), p.phase === 'chute' ? p.chuteAng + Math.PI * (p.vRel > 12 ? 1 : 0.92) : p.th, p.phase === 'pad' || p.phase === 'rail' ? sh.L - 2 : cgPx, p.T > 0 ? p.T / M.maxThrust : 0, false);
+  paintRocket(g2, sh, X(p.x), Z(p.z), p.phase === 'chute' ? hangAngle(p) : p.th, p.phase === 'chute' ? 0 : p.phase === 'pad' || p.phase === 'rail' ? sh.L - 2 : cgPx, p.T > 0 ? p.T / M.maxThrust : 0, false);
   // HUD numbers
   const out_ = Math.abs(p.alpha) > 0.6 && p.phase === 'free';
   const ph = out_ ? 'OUT OF CONTROL' : { pad: 'On the pad', rail: 'On the rail', tip: 'Leaving the rail', free: p.T > 0 ? 'Powered climb' : (play.t < m.tApogee ? 'Coasting' : 'Falling'), chute: 'Under the parachute' }[p.phase];
@@ -931,6 +943,17 @@ function drawLaunch(now = performance.now()) {
   $('#lff').hidden = !(play.on && p.phase === 'chute');
   drawChase(p, now);
   moveCursor();
+}
+// Under the parachute the rocket hangs from its nose end, pointing at the canopy. Right after
+// ejection it swings from its flight attitude to hanging, then rocks a little and settles.
+function hangAngle(p) {
+  const dep = fr.metrics.deploy; if (!dep) return p.chuteAng;
+  const age = Math.max(0, play.t - dep.t);
+  const th0 = sAt(fr, dep.t - 0.01).th;
+  let diff = p.chuteAng - th0; diff = ((diff % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
+  const k = Math.min(1, age / 1.2), ease = k * k * (3 - 2 * k);
+  const swing = age > 0.6 ? 0.25 * Math.sin(2.6 * (age - 0.6)) * Math.exp(-(age - 0.6) / 4) : 0;
+  return th0 + diff * ease + swing * ease;
 }
 function windTilt(p) { // canopy leans downwind while it is still catching up with the air
   return Math.max(-0.6, Math.min(0.6, (p.wind - 0) * 0.02));
@@ -963,9 +986,11 @@ function drawChase(p, now) {
   const xcp = E.barrowman(d).xcp, cgA = xcp - p.sm * d.body.diameter;
   if (p.phase === 'chute') {
     const m = fr.metrics, ang = p.chuteAng;
-    const rx = cx - Math.sin(ang) * H * 0.2, ry = cy + Math.cos(ang) * H * 0.2;
-    paintChute(g2, rx, ry, ang, W * 0.2, p.torn ? '#d7261e' : '#ff6a13', p.open, p.torn);
-    paintRocket(g2, rocketShape(g2, d, H * 0.34, COLS), rx, ry, ang + Math.PI * (p.vRel > 12 ? 1 : 0.92), 0, 0, false);
+    const size = W * 0.13, op = Math.min(Math.max(p.open, 0.04), 1), reach = size * 1.6 + (1 - op) * size * 1.2, Lr = H * 0.3;
+    const off = (reach + size * Math.sqrt(op) * (1.6 - 0.6 * op) - Lr) / 2; // centre the canopy-and-rocket pair in the frame
+    const rx = cx - Math.sin(ang) * off, ry = cy + Math.cos(ang) * off;
+    paintChute(g2, rx, ry, ang, size, p.torn ? '#d7261e' : '#ff6a13', p.open, p.torn, 'rgba(207,227,238,.7)');
+    paintRocket(g2, rocketShape(g2, d, Lr, COLS), rx, ry, hangAngle(p), 0, 0, false);
     g2.font = '600 15px "Barlow Condensed",sans-serif'; g2.textAlign = 'left'; g2.fillStyle = p.torn ? '#ff8a80' : '#ffb347';
     const opening = p.open < 0.99 && !p.torn;
     g2.fillText(p.torn ? 'CHUTE TORN' : opening ? `OPENING ${(p.open * 100).toFixed(0)} %` : 'CHUTE OPEN', 10, H - 26);

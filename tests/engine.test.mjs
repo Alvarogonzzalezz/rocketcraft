@@ -424,3 +424,23 @@ test('dispersion: crashes fall as margin grows; a well-margined rocket flies wel
   assert.ok(a.crash >= b.crash && b.crash >= g.crash, `${a.crash} ${b.crash} ${g.crash}`);
   assert.ok(g.good >= 9 && g.crash === 0);
 });
+
+test('margin ballast: the added weight gives exactly the target margin', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  for (const sm of [0.5, 4]) {
+    const b = E.marginBallast(d, F20, sm);
+    assert.equal(b.where, sm < 2.25 ? 'tail' : 'nose');
+    const m = E.flySim(d, F20, { delay: 6, ballast: b }).metrics;
+    assert.ok(Math.abs(m.stability0 - sm) < 1e-6, `${m.stability0}`);
+    assert.ok(rel(m.mass0 - b.m, E.massAt(d, F20, 0).m) < 1e-9);
+  }
+});
+
+test('overstable for real: nose weight costs apogee and the rocket turns more into a crosswind', () => {
+  const d = perfect(clone(E.DEFAULT_DESIGN)); d.launch.wind = 7; d.launch.gust = 'none';
+  const base = E.flySim(d, F20, { delay: 6 }).metrics;
+  const over = E.flySim(d, F20, { delay: 6, ballast: E.marginBallast(d, F20, 5) }).metrics;
+  assert.ok(over.apogee < 0.85 * base.apogee, `${over.apogee} vs ${base.apogee}`);
+  assert.ok(over.weathercock < base.weathercock - 5, `${over.weathercock} vs ${base.weathercock}`);
+  assert.ok(over.railExitV < base.railExitV);
+});

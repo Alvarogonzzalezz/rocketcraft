@@ -232,7 +232,7 @@ table.v td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nu
   <div class="fgrid" id="fgrid"></div>
   <div class="sheet fcard" style="margin-top:14px">
     <h3>Checked against independent references</h3>
-    <p class="what">The physics engine runs an automated test suite (46 tests, <code>node --test</code>). The main checks:</p>
+    <p class="what">The physics engine runs an automated test suite (48 tests, <code>node --test</code>). The main checks:</p>
     <table class="v"><tbody>
       <tr><td>Flight solver vs solidprop-sizer, an independent Python simulator (6 cases, two Klima D9 curves)</td><td class="n">within 0.01 %</td></tr>
       <tr><td>Vacuum flight with constant thrust vs the closed-form solution</td><td class="n">&lt; 0.2 %</td></tr>
@@ -245,6 +245,7 @@ table.v td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nu
       <tr><td>Gust intensity and repeatability for the same seed</td><td class="n">within 15 %, identical</td></tr>
       <tr><td>Drift under the parachute vs the integrated wind</td><td class="n">&lt; 3 %</td></tr>
       <tr><td>More margin means more weathercocking; CP ahead of CG tumbles</td><td class="n">yes</td></tr>
+      <tr><td>Margin reached with real ballast: mass, CG and inertia; an overstable rocket climbs less and turns into the wind</td><td class="n">yes</td></tr>
       <tr><td>Thrust misalignment turns a low-margin rocket more than a stable one; tilted rail gives tip-off</td><td class="n">yes</td></tr>
       <tr><td>Ejection at burnout tears the standard chute; near apogee it opens softly (t<sub>f</sub> = nD/V)</td><td class="n">yes</td></tr>
       <tr><td>Wrong propellant mass in a public D9 file (Isp 233 s for black powder)</td><td class="n">flagged</td></tr>
@@ -275,7 +276,7 @@ footer a{color:inherit}
   <p class="note" id="dlgMsg"></p>
   <div class="row"><button id="dlgClose">Close</button><button id="dlgLoad">Load code</button><button class="pri" id="dlgCopy">Copy code</button></div>
 </div></div>
-<footer>RocketCraft v0.6 · made by Álvaro González Garre with Claude as AI coding assistant · physics shared with <a href="https://github.com/Alvarogonzzalezz/Solidprop-sizer">solidprop-sizer</a></footer>
+<footer>RocketCraft v0.7 · made by Álvaro González Garre with Claude as AI coding assistant · physics shared with <a href="https://github.com/Alvarogonzzalezz/Solidprop-sizer">solidprop-sizer</a></footer>
 
 <script>
 const MOTOR_FILES = /*MOTORS*/;

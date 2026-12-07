@@ -585,10 +585,31 @@ export function inertiaAt(d, motor, t, g = geometry(d), dry = dryMass(d, g)) {
 
 // Restoring (C1) and damping (C2) coefficients of the linearised pitch equation
 //   I θ'' + C2 θ' + C1 α = 0     (Mandell, Caporaso & Bengen, "Topics in Advanced Model Rocketry")
-export function pitchCoefficients(d, motor, t, V, z = 0, cgShift = 0) {
+// Adds a point mass (ballast) to a mass state {I, m, cg}; I stays about the new CG.
+export function addMass(st, bal) {
+  if (!bal || !bal.m) return st;
+  const m = st.m + bal.m, cg = (st.m * st.cg + bal.m * bal.x) / m;
+  const I = st.I + st.m * Math.pow(st.cg - cg, 2) + bal.m * Math.pow(bal.x - cg, 2);
+  return { I, m, cg };
+}
+
+// The weight you would really add to reach a target liftoff margin: nose weight to raise it,
+// tail weight (near the motor) to lower it. Returns {m, x, where} in kg and metres from the nose tip.
+export function marginBallast(d, motor, target) {
+  const g = geometry(d);
+  const st = inertiaAt(d, motor, 0, g);
+  const xcp = barrowman(d, g).xcp, want = xcp - target * d.body.diameter;
+  if (Math.abs(want - st.cg) < 1e-6) return { m: 0, x: st.cg, where: 'none' };
+  const nose = want < st.cg;
+  const x = nose ? 0.55 * g.Ln : g.L - 0.03;
+  if (nose ? want <= x : want >= x) return { m: Infinity, x, where: nose ? 'nose' : 'tail' };
+  return { m: (st.m * (st.cg - want)) / (want - x), x, where: nose ? 'nose' : 'tail' };
+}
+
+export function pitchCoefficients(d, motor, t, V, z = 0, cgShift = 0, ballast = null) {
   const g = geometry(d);
   const b = barrowman(d, g);
-  const { I, m, cg: cg0 } = inertiaAt(d, motor, t, g);
+  const { I, m, cg: cg0 } = addMass(inertiaAt(d, motor, t, g), ballast);
   const cg = cg0 + cgShift;
   const atm = siteAtmosphere(d.launch, z);
   const q = 0.5 * atm.rho * V * V;
@@ -650,7 +671,8 @@ export function flySim(d, motor, opts = {}) {
   const xNoz = g.L + d.motorOverhang;
   // inertia, mass and CG change slowly: tabulate them over the burn
   const nTab = 60, tab = [];
-  for (let i = 0; i <= nTab; i++) { const tt = (motor.burnTime * i) / nTab; tab.push({ t: tt, ...inertiaAt(d, motor, tt, g, dry) }); }
+  const ballast = opts.ballast && Number.isFinite(opts.ballast.m) ? opts.ballast : null;
+  for (let i = 0; i <= nTab; i++) { const tt = (motor.burnTime * i) / nTab; tab.push({ t: tt, ...addMass(inertiaAt(d, motor, tt, g, dry), ballast) }); }
   const mi = (t) => {
     if (t >= motor.burnTime) return tab[nTab];
     const u = (t / motor.burnTime) * nTab, i = Math.floor(u), f = u - i, A = tab[i], B = tab[i + 1];
@@ -805,14 +827,14 @@ export function flySim(d, motor, opts = {}) {
       break;
     }
   }
-  const pc = pitchCoefficients(d, motor, Math.min(maxQ.t, motor.burnTime), Math.max(maxQ.V, 1), maxQ.z, cgShift);
-  const cg0 = massAt(d, motor, 0, g, dry).cg + cgShift;
+  const pc = pitchCoefficients(d, motor, Math.min(maxQ.t, motor.burnTime), Math.max(maxQ.V, 1), maxQ.z, cgShift, ballast);
+  const cg0 = mi(0).cg + cgShift;
   const deg = 180 / Math.PI;
   return {
     series: out,
     wind,
     metrics: {
-      liftedOff: phase !== 'pad',
+      liftedOff: phase !== 'pad', mass0: mi(0).m, ballast,
       stability0: (b.xcp - cg0) / d.body.diameter,
       railExitT, railExitV, railAoA: railAoA * deg,
       apogee: apogee ? apogee.z : NaN, tApogee: apogee ? apogee.t : NaN, xApogee: apogee ? apogee.x : NaN,
@@ -838,6 +860,13 @@ export function flightStory(r, d) {
   if (m.tumbled || m.stability0 < 0) return { level: 'bad', title: 'Tumbles', text: `The angle of attack reached ${m.maxAlpha.toFixed(0)}°: with the CP ahead of (or too close to) the CG, the rocket cannot keep its nose into the airflow.` };
   if (m.lawnDart) return { level: 'bad', title: 'Hits the ground before ejection', text: 'The parachute never opens. Check the delay or the launch angle.' };
   if (m.torn) return { level: 'bad', title: 'Parachute torn', text: `The chute opened at ${m.deploy.vRel.toFixed(0)} m/s relative to the air and the opening load reached ${m.torn.F.toFixed(0)} N, more than the ${m.strength} N the canopy and shock cord can take. The rocket comes down almost unbraked at ${m.landed ? m.landed.v.toFixed(0) : '–'} m/s.` };
+  const sm0 = m.stability0, wc0 = Math.abs(m.weathercock);
+  if (sm0 > 3) {
+    const bal = m.ballast && m.ballast.m > 0 && m.ballast.where === 'nose' ? ` The ${(m.ballast.m * 1000).toFixed(0)} g of nose weight it takes makes the rocket ${(m.ballast.m / (m.mass0 - m.ballast.m) * 100).toFixed(0)} % heavier, so it leaves the rail slower (${m.railExitV.toFixed(0)} m/s) and climbs less.` : '';
+    const late = m.deploy && m.deploy.vRel > 25 ? ` Because the flight is shorter, the chute now opens late, at ${m.deploy.vRel.toFixed(0)} m/s.` : '';
+    const turned = wc0 > 15 ? `turns ${wc0.toFixed(0)}° into the wind` : 'flies straight in this air';
+    return { level: 'warn', title: wc0 > 15 ? `Overstable: turns ${wc0.toFixed(0)}° into the wind` : 'Straight, but overstable', text: `With ${sm0.toFixed(1)} cal it ${turned}, but this is not what you want.${bal} Its fins grip the relative wind so hard that any crosswind turns it into the wind${wc0 > 15 ? '' : ': try the "At the wind limit" preset'}.${late} 1–2 cal is the usual target.` };
+  }
   if (m.deploy && m.deploy.vRel > 25) return { level: 'warn', title: m.deploy.beforeApogee ? 'Ejects while climbing' : 'Ejects late, falling fast', text: `The chute opens at ${m.deploy.vRel.toFixed(0)} m/s: opening shock ${m.shock.F.toFixed(0)} N (${m.shock.g.toFixed(0)} g). It held, but this risks a torn canopy or a zippered body tube. Aim for under about 20 m/s.` };
   const wc = Math.abs(m.weathercock), sm = m.stability0;
   if (wc > 15) {
@@ -868,13 +897,13 @@ export function outcomeOf(r, ref) {
 }
 
 // Many launches of the same rocket in the same weather: each with its own gusts and imperfections.
-export function dispersion(d, motor, { n = 20, delay, cgShift = 0, seed0 = 1, sample = 0.05 } = {}) {
+export function dispersion(d, motor, { n = 20, delay, cgShift = 0, ballast = null, seed0 = 1, sample = 0.05, ref = null } = {}) {
   const dp = JSON.parse(JSON.stringify(d)); dp.build = { thrustMis: 0, finMis: 0 }; dp.launch.gust = 'none';
-  const ref = flySim(dp, motor, { delay, cgShift, sample }).metrics.apogee;
+  if (ref == null) ref = flySim(dp, motor, { delay, cgShift, ballast, sample }).metrics.apogee;
   const runs = [];
   for (let i = 0; i < n; i++) {
     const di = JSON.parse(JSON.stringify(d)); di.launch.seed = seed0 + i;
-    const r = flySim(di, motor, { delay, cgShift, sample });
+    const r = flySim(di, motor, { delay, cgShift, ballast, sample });
     runs.push({ seed: seed0 + i, outcome: outcomeOf(r, ref), apogee: r.metrics.apogee, landingX: r.metrics.landingX, xApogee: r.metrics.xApogee, impactV: r.metrics.impact ? r.metrics.impact.v : null });
   }
   const count = Object.fromEntries(Object.keys(OUTCOMES).map((k) => [k, runs.filter((x) => x.outcome === k).length]));

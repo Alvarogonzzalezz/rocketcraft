@@ -20,7 +20,7 @@ Built as a companion to [solidprop-sizer](https://github.com/Alvarogonzzalezz/So
 
 Press play and watch the flight: a side view of the whole trajectory (or a follow camera) with the wind profile, plus a chase camera that shows the rocket at its true pitch angle with the airflow, CG, CP and angle of attack.
 
-- **Stability what-if:** drag the static margin from −1 to 6 calibres (the CG is moved on paper) and see the rocket wobble, weathercock or tumble.
+- **Stability what-if:** drag the static margin from −1 to 6 calibres. It is reached the way you would build it (v0.7): nose weight to raise it, tail weight near the motor to lower it, and the simulation flies that heavier rocket. Low margins wobble, veer or crash; high margins fly straight in calm air but cost apogee and turn hard into any crosswind.
 - **Wind:** speed at 10 m, gusts (none to strong, repeatable pattern), terrain that sets how the wind grows with height.
 - **Weather:** temperature, sea-level pressure, humidity, site altitude; presets from "Calm morning" to "At the wind limit" (NAR/Tripoli 20 mph warning).
 - **Build quality (v0.5):** thrust misalignment (bench tests on small F motors measured 0–4°, worst at ignition) and fin misalignment, plus rail tip-off when the front guide leaves the rail. "Launch again" changes their direction and the gusts. With a low margin these kicks make the rocket wobble, veer or tumble; with a high margin it corrects fast but turns into the wind.
@@ -45,7 +45,7 @@ If the rocket is unstable, RocketCraft tells you how much nose ballast reaches 1
 
 ## Verification
 
-`npm test` runs 46 tests (`node --test`). Key results:
+`npm test` runs 48 tests (`node --test`). Key results:
 
 | Check | Result |
 |---|---|
@@ -63,6 +63,7 @@ If the rocket is unstable, RocketCraft tells you how much nose ballast reaches 1
 | Weathercocking grows with margin; CP ahead of CG tumbles | yes |
 | Thrust misalignment turns a low-margin rocket more; tilted rail gives tip-off | yes |
 | Ejection at burnout tears a standard chute; near apogee it opens softly | yes |
+| Margin reached with real ballast; overstable rocket climbs less and turns more into the wind | yes |
 | Unstable rocket crashes before ejection; crash rate falls as margin grows | yes |
 | Public D9 file with a wrong propellant mass (9 g, Isp 233 s for black powder) | flagged |
 
