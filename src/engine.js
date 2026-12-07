@@ -632,8 +632,13 @@ export function flySim(d, motor, opts = {}) {
   const bld = { ...DEFAULT_DESIGN.build, ...(d.build || {}) };
   const rs = mulberry32(((L.seed ?? 1) * 7919 + 13) >>> 0);
   const sgnT = rs() < 0.5 ? -1 : 1, sgnF = rs() < 0.5 ? -1 : 1;
-  const thrustMis = (t) => sgnT * (bld.thrustMis * Math.PI / 180) * (1 + 1.0 * Math.exp(-t / 0.15)); // larger at ignition
-  const finMis = sgnF * bld.finMis * Math.PI / 180;
+  // each motor and each build is different: the set value is the typical size, the actual one is
+  // log-normal around it (most flights close to it, a few with two or three times as much), capped at 4°
+  const gauss = () => Math.sqrt(-2 * Math.log(Math.max(rs(), 1e-9))) * Math.cos(2 * Math.PI * rs());
+  const kT = bld.vary === false ? 1 : Math.exp(0.6 * gauss()), kF = bld.vary === false ? 1 : Math.exp(0.5 * gauss());
+  const misT = Math.min(4, bld.thrustMis * kT), misF = Math.min(2, bld.finMis * kF);
+  const thrustMis = (t) => sgnT * (misT * Math.PI / 180) * (1 + 1.0 * Math.exp(-t / 0.15)); // larger at ignition
+  const finMis = sgnF * misF * Math.PI / 180;
   // rail guides: the front guide leaves first and the rocket pivots about the aft guide (tip-off)
   const guideGap = Math.min(0.35 * g.L, Math.max(L.railLength - 0.05, 0));
   const xGuide = g.L - Math.min(0.08, 0.15 * g.L);
@@ -814,7 +819,8 @@ export function flySim(d, motor, opts = {}) {
       maxAlpha: maxAlpha * deg, tumbled, maxV,
       thBurnout: thBurnout * deg, weathercock: (thBurnout - thR) * deg,
       deploy, landed, landingX: landed ? landed.x : NaN, tipOffRate: tipOffRate * deg,
-      shock: peakShock, torn, strength, build: bld, signs: { thrust: sgnT, fins: sgnF },
+      shock: peakShock, torn, strength, build: bld, signs: { thrust: sgnT, fins: sgnF }, actual: { thrustMis: sgnT * misT, finMis: sgnF * misF },
+      impact: landed && !landed.underChute ? { v: landed.v, t: landed.t, x: landed.x, powered: motorThrust(motor, landed.t) > 0, energy: 0.5 * mi(landed.t).m * landed.v * landed.v } : null,
       lawnDart: landed ? !landed.underChute : false,
       wn: pc.wn, fn: pc.fn, zeta: pc.zeta, C1: pc.C1, C2: pc.C2, I: pc.I, maxQ: maxQ.q, vMaxQ: maxQ.V,
     },
@@ -825,6 +831,10 @@ export function flySim(d, motor, opts = {}) {
 export function flightStory(r, d) {
   const m = r.metrics;
   if (!m.liftedOff) return { level: 'bad', title: 'Stays on the pad', text: 'The motor cannot lift this rocket.' };
+  if (m.impact) {
+    const why = m.stability0 < 1 ? `With ${m.stability0.toFixed(1)} cal the fins could not hold the nose into the airflow against this launch's kicks (thrust ${Math.abs(m.actual.thrustMis).toFixed(1)}° off axis, gusts, rail tip-off).` : 'The rocket came down before the ejection charge fired.';
+    return { level: 'bad', title: m.impact.powered ? 'Powers into the ground' : 'Crashes before ejection', text: `${why} It hits the ground at ${m.impact.v.toFixed(0)} m/s (${m.impact.energy.toFixed(0)} J) after reaching only ${Number.isFinite(m.apogee) ? m.apogee.toFixed(0) : '–'} m.` };
+  }
   if (m.tumbled || m.stability0 < 0) return { level: 'bad', title: 'Tumbles', text: `The angle of attack reached ${m.maxAlpha.toFixed(0)}°: with the CP ahead of (or too close to) the CG, the rocket cannot keep its nose into the airflow.` };
   if (m.lawnDart) return { level: 'bad', title: 'Hits the ground before ejection', text: 'The parachute never opens. Check the delay or the launch angle.' };
   if (m.torn) return { level: 'bad', title: 'Parachute torn', text: `The chute opened at ${m.deploy.vRel.toFixed(0)} m/s relative to the air and the opening load reached ${m.torn.F.toFixed(0)} N, more than the ${m.strength} N the canopy and shock cord can take. The rocket comes down almost unbraked at ${m.landed ? m.landed.v.toFixed(0) : '–'} m/s.` };
@@ -838,4 +848,35 @@ export function flightStory(r, d) {
   }
   if (m.maxAlpha > 10) return { level: 'warn', title: 'Wobbly climb', text: `Angle of attack up to ${m.maxAlpha.toFixed(0)}°. A faster rail exit, less wind or a little more margin would help.` };
   return { level: 'ok', title: 'Straight and stable', text: `Max angle of attack ${m.maxAlpha.toFixed(1)}°, turned ${wc.toFixed(1)}° from the rail by burnout. Chute opens at ${m.deploy ? m.deploy.vRel.toFixed(0) : '–'} m/s.` };
+}
+
+// Outcome of one flight, for the dispersion study. ref = apogee of a perfect flight.
+export const OUTCOMES = {
+  good: { label: 'Good flight', color: '#2f8a5f' },
+  veer: { label: 'Veered or low', color: '#c98a1b' },
+  tumble: { label: 'Tumbled, chute saved it', color: '#7b5ea7' },
+  torn: { label: 'Chute torn', color: '#b3261e' },
+  crash: { label: 'Crashed', color: '#1d1a15' },
+};
+export function outcomeOf(r, ref) {
+  const m = r.metrics;
+  if (m.impact || !m.liftedOff) return 'crash';
+  if (m.torn) return 'torn';
+  if (m.tumbled) return 'tumble';
+  if (Math.abs(m.weathercock) > 20 || (ref && m.apogee < 0.8 * ref)) return 'veer';
+  return 'good';
+}
+
+// Many launches of the same rocket in the same weather: each with its own gusts and imperfections.
+export function dispersion(d, motor, { n = 20, delay, cgShift = 0, seed0 = 1, sample = 0.05 } = {}) {
+  const dp = JSON.parse(JSON.stringify(d)); dp.build = { thrustMis: 0, finMis: 0 }; dp.launch.gust = 'none';
+  const ref = flySim(dp, motor, { delay, cgShift, sample }).metrics.apogee;
+  const runs = [];
+  for (let i = 0; i < n; i++) {
+    const di = JSON.parse(JSON.stringify(d)); di.launch.seed = seed0 + i;
+    const r = flySim(di, motor, { delay, cgShift, sample });
+    runs.push({ seed: seed0 + i, outcome: outcomeOf(r, ref), apogee: r.metrics.apogee, landingX: r.metrics.landingX, xApogee: r.metrics.xApogee, impactV: r.metrics.impact ? r.metrics.impact.v : null });
+  }
+  const count = Object.fromEntries(Object.keys(OUTCOMES).map((k) => [k, runs.filter((x) => x.outcome === k).length]));
+  return { ref, runs, count };
 }

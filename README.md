@@ -25,6 +25,8 @@ Press play and watch the flight: a side view of the whole trajectory (or a follo
 - **Weather:** temperature, sea-level pressure, humidity, site altitude; presets from "Calm morning" to "At the wind limit" (NAR/Tripoli 20 mph warning).
 - **Build quality (v0.5):** thrust misalignment (bench tests on small F motors measured 0–4°, worst at ignition) and fin misalignment, plus rail tip-off when the front guide leaves the rail. "Launch again" changes their direction and the gusts. With a low margin these kicks make the rocket wobble, veer or tumble; with a high margin it corrects fast but turns into the wind.
 - **Ejection (v0.5):** the chute comes out at burnout + the delay you set, whatever the rocket is doing. The canopy fills in t_f = n·D/V (n ≈ 8); the opening load is compared with what the chute and shock cord can take, and a chute opened too fast tears.
+- **20 launches (v0.6):** every launch draws its own gusts and its own thrust and fin misalignment (log-normal around the set value, as measured motors vary). The report shows how many flights were good, veered, tumbled, tore the chute or crashed, with the landing points on the ground; click a launch to watch it. A low-margin rocket can climb a few metres, loop and power into the ground.
+- **Margin study (v0.6):** each margin from −0.25 to 6 cal launched 10 times in the same weather: chance of a good flight, a veered flight and a crash.
 - **Compare:** pin up to three flights; they replay as ghosts next to yours.
 - **Margin study:** apogee and landing distance for margins from 0.25 to 6 cal in the same weather.
 
@@ -43,7 +45,7 @@ If the rocket is unstable, RocketCraft tells you how much nose ballast reaches 1
 
 ## Verification
 
-`npm test` runs 43 tests (`node --test`). Key results:
+`npm test` runs 46 tests (`node --test`). Key results:
 
 | Check | Result |
 |---|---|
@@ -61,6 +63,7 @@ If the rocket is unstable, RocketCraft tells you how much nose ballast reaches 1
 | Weathercocking grows with margin; CP ahead of CG tumbles | yes |
 | Thrust misalignment turns a low-margin rocket more; tilted rail gives tip-off | yes |
 | Ejection at burnout tears a standard chute; near apogee it opens softly | yes |
+| Unstable rocket crashes before ejection; crash rate falls as margin grows | yes |
 | Public D9 file with a wrong propellant mass (9 g, Isp 233 s for black powder) | flagged |
 
 `tests/make_reference.py` regenerates the solidprop-sizer reference cases.

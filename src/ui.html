@@ -165,6 +165,12 @@ table.v td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nu
 .pins .chip i{width:12px;height:3px;border-radius:2px;display:inline-block}
 .pins .chip button{border:0;background:none;cursor:pointer;font-size:15px;min-width:26px;min-height:26px}
 .fig .cur{position:absolute;top:10px;bottom:24px;width:0;border-left:2px solid var(--orange);pointer-events:none}
+.disp{margin-top:16px}.disp h3{font:600 20px "Barlow Condensed",sans-serif;margin:0}
+.dbar{display:flex;height:14px;border-radius:7px;overflow:hidden;margin:8px 0 6px;max-width:640px}
+.dleg{display:flex;flex-wrap:wrap;gap:12px;font-size:13px}.dleg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
+.dchips{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.lchip{width:34px;height:34px;border-radius:6px;border:0;background:var(--c);color:#fff;font:600 14px "Barlow Condensed",sans-serif;cursor:pointer;opacity:.85}
+.lchip.on{outline:3px solid var(--orange);outline-offset:2px;opacity:1}
 .plots.two{grid-template-columns:repeat(2,minmax(0,1fr))}
 @media(max-width:1150px){.plots.two{grid-template-columns:minmax(0,1fr)}}
 </style>
@@ -195,10 +201,11 @@ table.v td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nu
     </div>
     <p class="note" id="lstory" style="font-size:14px;color:var(--ink);margin:10px 0 0;max-width:80ch"></p>
     <div class="fc" id="lcards"></div>
+    <div class="disp" id="ldisp"></div>
     <div class="pins" id="lpins"></div>
     <div class="plots two">
       <div class="plot"><h3>Angle of attack and pitch</h3><div class="leg">Angle of attack α (orange) and body tilt θ from vertical (ink), degrees, until the parachute opens</div><div class="fig" id="figAlpha"></div></div>
-      <div class="plot"><h3>Margin study</h3><div class="leg" id="sweepLeg">Same rocket, same weather, different static margins: apogee (m, green) and landing distance from the pad (m, grey)</div><div class="fig" id="figSweep"></div></div>
+      <div class="plot"><h3>Margin study: chance of each outcome</h3><div class="leg" id="sweepLeg"></div><div class="fig" id="figSweep"></div></div>
     </div>
   </section>
 </main>
@@ -225,7 +232,7 @@ table.v td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nu
   <div class="fgrid" id="fgrid"></div>
   <div class="sheet fcard" style="margin-top:14px">
     <h3>Checked against independent references</h3>
-    <p class="what">The physics engine runs an automated test suite (43 tests, <code>node --test</code>). The main checks:</p>
+    <p class="what">The physics engine runs an automated test suite (46 tests, <code>node --test</code>). The main checks:</p>
     <table class="v"><tbody>
       <tr><td>Flight solver vs solidprop-sizer, an independent Python simulator (6 cases, two Klima D9 curves)</td><td class="n">within 0.01 %</td></tr>
       <tr><td>Vacuum flight with constant thrust vs the closed-form solution</td><td class="n">&lt; 0.2 %</td></tr>
@@ -268,7 +275,7 @@ footer a{color:inherit}
   <p class="note" id="dlgMsg"></p>
   <div class="row"><button id="dlgClose">Close</button><button id="dlgLoad">Load code</button><button class="pri" id="dlgCopy">Copy code</button></div>
 </div></div>
-<footer>RocketCraft v0.5 · made by Álvaro González Garre with Claude as AI coding assistant · physics shared with <a href="https://github.com/Alvarogonzzalezz/Solidprop-sizer">solidprop-sizer</a></footer>
+<footer>RocketCraft v0.6 · made by Álvaro González Garre with Claude as AI coding assistant · physics shared with <a href="https://github.com/Alvarogonzzalezz/Solidprop-sizer">solidprop-sizer</a></footer>
 
 <script>
 const MOTOR_FILES = /*MOTORS*/;

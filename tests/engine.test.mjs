@@ -350,7 +350,7 @@ test('CP ahead of the CG: the rocket tumbles', () => {
   const d = clone(E.DEFAULT_DESIGN); d.launch.wind = 3;
   const r = E.flySim(d, F20, { delay: 6, cgShift: E.cgShiftForMargin(d, F20, -0.5) });
   assert.ok(r.metrics.tumbled && r.metrics.apogee < 150);
-  assert.equal(E.flightStory(r, d).title, 'Tumbles');
+  assert.match(E.flightStory(r, d).title, /Tumbles|ground|Crashes/);
 });
 
 test('virtual CG shift gives the requested liftoff margin', () => {
@@ -399,4 +399,28 @@ test('a stronger recovery system survives the same early ejection', () => {
   const d = clone(E.DEFAULT_DESIGN); d.recovery.strength = 2000;
   const m = E.flySim(d, F20, { delay: 0 }).metrics;
   assert.ok(!m.torn && m.shock.F > 300);
+});
+
+test('each launch draws its own misalignment around the set value', () => {
+  const d = clone(E.DEFAULT_DESIGN); const seen = new Set();
+  for (let s = 1; s <= 8; s++) { d.launch.seed = s; seen.add(E.flySim(d, F20, { delay: 6, sample: 0.1 }).metrics.actual.thrustMis.toFixed(3)); }
+  assert.ok(seen.size >= 7);
+});
+
+test('crash: an unstable rocket hits the ground before ejection, under power or falling', () => {
+  const d = clone(E.DEFAULT_DESIGN); d.launch.wind = 3;
+  const r = E.dispersion(d, F20, { n: 10, delay: 6, cgShift: E.cgShiftForMargin(d, F20, -0.3) });
+  assert.ok(r.count.crash >= 8, JSON.stringify(r.count));
+  d.launch.seed = r.runs.find((x) => x.outcome === 'crash').seed;
+  const m = E.flySim(d, F20, { delay: 6, cgShift: E.cgShiftForMargin(d, F20, -0.3) }).metrics;
+  assert.ok(m.impact && m.impact.v > 10 && m.apogee < 150);
+  assert.match(E.flightStory({ metrics: m }, d).title, /ground|Crashes/);
+});
+
+test('dispersion: crashes fall as margin grows; a well-margined rocket flies well', () => {
+  const d = clone(E.DEFAULT_DESIGN); d.launch.wind = 3;
+  const c = (sm) => E.dispersion(d, F20, { n: 10, delay: 6, cgShift: E.cgShiftForMargin(d, F20, sm) }).count;
+  const a = c(0), b = c(0.3), g = c(1.5);
+  assert.ok(a.crash >= b.crash && b.crash >= g.crash, `${a.crash} ${b.crash} ${g.crash}`);
+  assert.ok(g.good >= 9 && g.crash === 0);
 });

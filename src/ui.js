@@ -242,8 +242,8 @@ function chart(el, cfg) {
   const draw = () => {
     const W = el.clientWidth, H = el.clientHeight; if (!W || !H) return;
     const small = W < 360; const pad = { l: 40, r: cfg.y2 ? 40 : 12, t: 10, b: 24 };
-    const xs = cfg.x; const xMax = xs[xs.length - 1] || 1;
-    const X = (v) => pad.l + (v / xMax) * (W - pad.l - pad.r);
+    const xs = cfg.x; const xMax = xs[xs.length - 1] || 1; const xMin = cfg.xMin ?? 0;
+    const X = (v) => pad.l + ((v - xMin) / (xMax - xMin)) * (W - pad.l - pad.r);
     const yr = cfg.yRange || [Math.min(0, ...cfg.y[0].d), Math.max(...cfg.y[0].d) * 1.08 || 1];
     const Y = (v) => H - pad.b - ((v - yr[0]) / (yr[1] - yr[0])) * (H - pad.t - pad.b);
     let y2r, Y2;
@@ -253,7 +253,7 @@ function chart(el, cfg) {
     for (const b of cfg.bands || []) s += `<rect x="${pad.l}" width="${W - pad.l - pad.r}" y="${Y(Math.min(b[1], yr[1]))}" height="${Math.max(0, Y(Math.max(b[0], yr[0])) - Y(Math.min(b[1], yr[1])))}" fill="${b[2]}" opacity=".12"/>`;
     for (const t of niceTicks(yr[0], yr[1])) s += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--line)"/><text x="${pad.l - 6}" y="${Y(t) + 4}" text-anchor="end" font-size="11" fill="var(--mute)">${t}</text>`;
     if (cfg.y2) for (const t of niceTicks(y2r[0], y2r[1])) s += `<text x="${W - pad.r + 6}" y="${Y2(t) + 4}" font-size="11" fill="var(--mute)">${t}</text>`;
-    for (const t of niceTicks(0, xMax, small ? 3 : 5)) s += `<text x="${X(t)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--mute)">${t}</text>`;
+    for (const t of niceTicks(xMin, xMax, small ? 3 : 5)) s += `<text x="${X(t)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--mute)">${t}</text>`;
     for (const v of cfg.vlines || []) if (Number.isFinite(v[0]) && v[0] <= xMax) s += `<line x1="${X(v[0])}" x2="${X(v[0])}" y1="${pad.t}" y2="${H - pad.b}" stroke="var(--mute)" stroke-dasharray="3 3"/><text x="${X(v[0]) + (v[2] ? -4 : 4)}" y="${v[2] ? H - pad.b - 6 : pad.t + 11}" text-anchor="${v[2] ? 'end' : 'start'}" font-size="11" fill="var(--mute)">${v[1]}</text>`;
     for (const h of cfg.hlines || []) s += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${Y(h[0])}" y2="${Y(h[0])}" stroke="${h[2]}" stroke-dasharray="4 3"/><text x="${W - pad.r - 4}" y="${Y(h[0]) - 4}" text-anchor="end" font-size="11" fill="${h[2]}">${h[1]}</text>`;
     if (cfg.y2) s += `<path d="${line(cfg.y2.d, Y2)}" fill="none" stroke="${cfg.y2.c}" stroke-width="1.6"/>`;
@@ -463,7 +463,7 @@ function renderPhysics() {
 }
 
 // ============================================================ launch simulation (3-DOF, animated)
-Object.assign(E, { flySim, flightStory, windModel, cgShiftForMargin, pitchCoefficients, siteAtmosphere, TERRAINS, GUSTS });
+Object.assign(E, { dispersion, outcomeOf, OUTCOMES, flySim, flightStory, windModel, cgShiftForMargin, pitchCoefficients, siteAtmosphere, TERRAINS, GUSTS });
 const PRESETS = {
   calm: { label: 'Calm morning', wind: 1, gust: 'none', tC: 14, pressure: 1022, humidity: 75 },
   breezy: { label: 'Breezy', wind: 5, gust: 'light', tC: 20, pressure: 1015, humidity: 55 },
@@ -480,6 +480,7 @@ const PIN_COLORS = ['#7b5ea7', '#1c7c8c', '#a0522d'];
 let fr = null, frCalm = null, frPerfect = null, simDirty = true, simPending = false;
 const play = { t: 0, on: false, speed: 1, last: 0 };
 const R2D = 180 / Math.PI;
+const wrapDeg = (a) => { const x = ((a * 180 / Math.PI) % 360 + 540) % 360 - 180; return x; };
 
 const LCTL = [
   { grp: 'Stability what-if' },
@@ -568,8 +569,8 @@ $('#lctl').addEventListener('click', (e) => {
   if (e.target.id === 'lseed') { state.design.launch.seed = (state.design.launch.seed || 1) + 1; e.target.textContent = `Launch again: new gusts and misalignment (#${state.design.launch.seed})`; play.t = 0; setPlaying(true); schedule(); }
 });
 
-function scheduleSim() { simDirty = true; if (!$('#launch').hidden && !simPending) { simPending = true; requestAnimationFrame(runSim); } }
-function runSim() {
+function scheduleSim() { simDirty = true; if (!$('#launch').hidden && !simPending) { simPending = true; requestAnimationFrame(() => runSim()); } }
+function runSim(keepStudy = false) {
   simPending = false; if (!res || !M) return; simDirty = false;
   const d = state.design;
   const shift = simUI.margin == null ? 0 : E.cgShiftForMargin(d, M, simUI.margin);
@@ -583,7 +584,7 @@ function runSim() {
   fr.d = clone(d);
   const tEnd = fr.series.t[fr.series.t.length - 1];
   if (play.t > tEnd) play.t = tEnd;
-  renderReport(); drawAlphaChart(); queueSweep(); drawLaunch(); renderPhysics();
+  renderReport(); drawAlphaChart(); if (!keepStudy || !disp) queueSweep(); drawLaunch(); renderPhysics();
 }
 
 // ---------------------------------------------------------------- report
@@ -656,30 +657,55 @@ function moveCursor() {
   const W = el.clientWidth, x = 40 + (Math.min(play.t, el._xmax) / el._xmax) * (W - 52);
   c.style.left = `${x}px`; c.hidden = play.t > el._xmax;
 }
-let sweepTok = 0;
+let sweepTok = 0, disp = null;
+const SWEEP_M = [-0.25, 0, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6], SWEEP_N = 10;
 function queueSweep() {
   const tok = ++sweepTok; const d = clone(state.design), mo = M, delay = res.recovery.delayUsed;
-  const ms = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6]; const out = [];
-  $('#sweepLeg').textContent = 'Running the margin study…';
-  const step = () => {
+  const shift = simUI.margin == null ? 0 : E.cgShiftForMargin(d, mo, simUI.margin);
+  disp = null; renderDisp(null);
+  $('#sweepLeg').textContent = 'Launching every margin 10 times…';
+  const out = [];
+  const stepDisp = (k, acc) => { // first: 20 launches of the current rocket
     if (tok !== sweepTok) return;
-    const sm = ms[out.length];
-    const r = E.flySim(d, mo, { delay, cgShift: E.cgShiftForMargin(d, mo, sm), sample: 0.05 });
-    out.push({ sm, apo: r.metrics.apogee, land: Math.abs(r.metrics.landingX), tumbled: r.metrics.tumbled });
-    if (out.length < ms.length) setTimeout(step, 0); else drawSweep(out);
+    const r = E.dispersion(d, mo, { n: 5, seed0: 1 + k * 5, delay, cgShift: shift });
+    acc.ref = r.ref; acc.runs.push(...r.runs);
+    if (acc.runs.length < 20) setTimeout(() => stepDisp(k + 1, acc), 0);
+    else { acc.count = Object.fromEntries(Object.keys(E.OUTCOMES).map((o) => [o, acc.runs.filter((x) => x.outcome === o).length])); disp = acc; renderDisp(acc); drawLaunch(); setTimeout(stepSweep, 0); }
   };
-  setTimeout(step, 120);
+  const stepSweep = () => {
+    if (tok !== sweepTok) return;
+    const sm = SWEEP_M[out.length];
+    const r = E.dispersion(d, mo, { n: SWEEP_N, delay, cgShift: E.cgShiftForMargin(d, mo, sm), seed0: 101 });
+    out.push({ sm, ...r.count });
+    $('#sweepLeg').textContent = `Launching every margin ${SWEEP_N} times… ${out.length}/${SWEEP_M.length}`;
+    if (out.length < SWEEP_M.length) setTimeout(stepSweep, 0); else drawSweep(out);
+  };
+  setTimeout(() => stepDisp(0, { runs: [] }), 150);
 }
 function drawSweep(out) {
-  const cur = fr.metrics.stability0;
-  $('#sweepLeg').textContent = `Same rocket and weather, margin from 0.25 to 6 cal: apogee (m, green) and landing distance from the pad (m, grey). Red dots tumble.`;
-  const ap = out.map((o) => o.apo), ld = out.map((o) => o.land);
-  const rng = (a) => { const lo = Math.min(...a), hi = Math.max(...a), pad = Math.max((hi - lo) * 0.15, hi * 0.03, 5); return [Math.max(0, lo - pad), hi + pad]; };
-  chart($('#figSweep'), { label: 'Apogee and landing distance versus static margin', x: out.map((o) => o.sm), y: [{ d: ap, c: '#2f8a5f' }], y2: { d: ld, c: 'var(--mute)' },
-    yRange: rng(ap), y2Range: rng(ld),
-    vlines: [[1, 'aim 1–2'], [Math.min(Math.max(cur, 0), 6), 'you', 1]],
-    points: out.filter((o) => o.tumbled).map((o) => [o.sm, o.apo, '#d7261e', '']) });
+  const cur = fr.metrics.stability0, pct = (k) => out.map((o) => (100 * o[k]) / SWEEP_N);
+  $('#sweepLeg').innerHTML = `Each margin launched ${SWEEP_N} times in this weather, with random gusts and imperfections: <b style="color:#2f8a5f">good flights</b>, <b style="color:#c98a1b">veered or low</b>, <b>crashed</b> (%).`;
+  chart($('#figSweep'), { label: 'Chance of each outcome versus static margin', x: out.map((o) => o.sm), xMin: SWEEP_M[0],
+    y: [{ d: pct('good'), c: '#2f8a5f' }, { d: pct('veer'), c: '#c98a1b' }, { d: pct('crash'), c: '#1d1a15' }], yRange: [0, 100],
+    vlines: [[1, '1 cal'], [Math.min(Math.max(cur, SWEEP_M[0]), 6), 'you', 1]] });
 }
+function renderDisp(dd) {
+  const el = $('#ldisp'); if (!el) return;
+  if (!dd) { el.innerHTML = '<p class="note">Launching this rocket 20 times…</p>'; return; }
+  const O = E.OUTCOMES, n = dd.runs.length;
+  const bar = Object.entries(O).filter(([k]) => dd.count[k]).map(([k, o]) => `<span style="flex:${dd.count[k]};background:${o.color}" title="${o.label}: ${dd.count[k]}"></span>`).join('');
+  const leg = Object.entries(O).filter(([k]) => dd.count[k]).map(([k, o]) => `<span><i style="background:${o.color}"></i>${o.label} <b>${dd.count[k]}</b></span>`).join('');
+  const cur = state.design.launch.seed;
+  const chips = dd.runs.map((r) => `<button class="lchip ${r.seed === cur ? 'on' : ''}" data-seed="${r.seed}" style="--c:${O[r.outcome].color}" title="Launch #${r.seed}: ${O[r.outcome].label}${Number.isFinite(r.apogee) ? ', ' + r.apogee.toFixed(0) + ' m' : ''}">${r.seed}</button>`).join('');
+  el.innerHTML = `<h3>20 launches of this rocket, same weather</h3><p class="note" style="margin-top:2px">Every launch gets its own gusts and its own motor and fin misalignment. Click a number to watch that launch.</p>
+    <div class="dbar">${bar}</div><div class="dleg">${leg}</div><div class="dchips">${chips}</div>`;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('.lchip'); if (!b) return;
+  state.design.launch.seed = +b.dataset.seed; renderLaunchControls(); play.t = 0; setPlaying(true);
+  // replay only: the 20-launch study stays the same, so skip it
+  simDirty = true; runSim(true); renderDisp(disp);
+});
 
 // ---------------------------------------------------------------- animation
 function sAt(r, t) {
@@ -847,7 +873,19 @@ function drawLaunch(now = performance.now()) {
     g2.fillStyle = '#10233a'; g2.beginPath(); g2.arc(X(m.xApogee), Z(m.apogee), 4, 0, 7); g2.fill();
     g2.font = '600 14px "Barlow Condensed",sans-serif'; g2.textAlign = 'center'; g2.fillText(`apogee ${m.apogee.toFixed(0)} m`, X(m.xApogee), Z(m.apogee) - 10);
   }
-  if (m.landed && play.t >= m.landed.t) { g2.fillStyle = '#d7261e'; g2.font = '600 14px "Barlow Condensed",sans-serif'; g2.textAlign = 'center'; g2.fillText(`✕ ${Math.abs(m.landingX).toFixed(0)} m`, X(m.landingX), yG - 8); }
+  // the 20 launches: where each one landed (or hit)
+  if (disp && !simUI.follow) for (const r of disp.runs) {
+    if (!Number.isFinite(r.landingX)) continue;
+    g2.fillStyle = E.OUTCOMES[r.outcome].color; g2.globalAlpha = 0.8;
+    g2.beginPath(); g2.arc(X(r.landingX), yG + 9, r.outcome === 'crash' ? 4 : 3, 0, 7); g2.fill(); g2.globalAlpha = 1;
+  }
+  if (m.impact && play.t >= m.impact.t) {
+    const ix = X(m.impact.x), age = play.t - m.impact.t;
+    g2.fillStyle = `rgba(110,80,40,${Math.max(0.25, 0.7 - age * 0.3)})`;
+    for (let k = 0; k < 9; k++) { const a = Math.PI * (0.1 + 0.8 * k / 8), r = 8 + Math.min(age, 1) * 22 * (0.6 + 0.4 * ((k * 37) % 7) / 7); g2.beginPath(); g2.arc(ix - Math.cos(a) * r, yG - Math.sin(a) * r, 3 + (k % 3), 0, 7); g2.fill(); }
+    g2.fillStyle = '#1d1a15'; g2.font = '700 16px "Barlow Condensed",sans-serif'; g2.textAlign = 'center';
+    g2.fillText(`CRASH · ${m.impact.v.toFixed(0)} m/s${m.impact.powered ? ' under power' : ''}`, ix, yG - 40);
+  } else if (m.landed && play.t >= m.landed.t) { g2.fillStyle = '#d7261e'; g2.font = '600 14px "Barlow Condensed",sans-serif'; g2.textAlign = 'center'; g2.fillText(`✕ ${Math.abs(m.landingX).toFixed(0)} m`, X(m.landingX), yG - 8); }
   // attitude strobe: the rocket's true tilt every 0.2 s, so wobble and turning show on the overview
   {
     const s = fr.series, tEnd = Math.min(play.t, m.deploy ? m.deploy.t : Infinity);
@@ -882,9 +920,11 @@ function drawLaunch(now = performance.now()) {
   if (p.phase === 'chute') paintChute(g2, X(p.x), Z(p.z), p.chuteAng, 14, p.torn ? '#d7261e' : '#ff6a13', p.open, p.torn);
   paintRocket(g2, sh, X(p.x), Z(p.z), p.phase === 'chute' ? p.chuteAng + Math.PI * (p.vRel > 12 ? 1 : 0.92) : p.th, p.phase === 'pad' || p.phase === 'rail' ? sh.L - 2 : cgPx, p.T > 0 ? p.T / M.maxThrust : 0, false);
   // HUD numbers
-  const ph = { pad: 'On the pad', rail: 'On the rail', tip: 'Leaving the rail', free: p.T > 0 ? 'Powered climb' : (play.t < m.tApogee ? 'Coasting' : 'Falling'), chute: 'Under the parachute' }[p.phase];
-  $('#lread').innerHTML = `<span>${ph}</span><span>alt <b>${p.z.toFixed(0)} m</b></span><span>speed <b>${p.v.toFixed(0)} m/s</b></span>` +
-    (p.phase === 'free' || p.phase === 'tip' ? `<span>tilt <b>${(p.th * R2D).toFixed(1)}°</b></span><span>α <b>${(p.alpha * R2D).toFixed(1)}°</b></span>` : '') + `<span>wind here <b>${p.wind.toFixed(1)} m/s</b></span>`;
+  const out_ = Math.abs(p.alpha) > 0.6 && p.phase === 'free';
+  const ph = out_ ? 'OUT OF CONTROL' : { pad: 'On the pad', rail: 'On the rail', tip: 'Leaving the rail', free: p.T > 0 ? 'Powered climb' : (play.t < m.tApogee ? 'Coasting' : 'Falling'), chute: 'Under the parachute' }[p.phase];
+  const phase = m.impact && play.t >= m.impact.t ? 'CRASHED' : ph;
+  $('#lread').innerHTML = `<span${phase !== ph || out_ ? ' style="background:#1d1a15;color:#fff"' : ''}>${phase}</span><span>alt <b>${p.z.toFixed(0)} m</b></span><span>speed <b>${p.v.toFixed(0)} m/s</b></span>` +
+    (p.phase === 'free' || p.phase === 'tip' ? `<span>tilt <b>${wrapDeg(p.th).toFixed(1)}°</b></span><span>α <b>${(p.alpha * R2D).toFixed(1)}°</b></span>` : '') + `<span>wind here <b>${p.wind.toFixed(1)} m/s</b></span>`;
   $('#ltime').textContent = `T+${play.t.toFixed(1)} s`;
   const tEnd = fr.series.t[fr.series.t.length - 1];
   if (document.activeElement !== $('#lscrub')) $('#lscrub').value = String(Math.round((play.t / tEnd) * 1000));
@@ -902,6 +942,15 @@ function drawChase(p, now) {
   g2.fillStyle = '#0f2330'; g2.fillRect(0, 0, W, H);
   const d = fr.d, cx = W / 2, cy = H / 2 + 6;
   const flying = p.phase === 'free' || p.phase === 'tip';
+  const mm = fr.metrics;
+  if (mm.impact && play.t >= mm.impact.t) {
+    g2.fillStyle = '#3b2a17'; g2.fillRect(0, H * 0.62, W, H * 0.38);
+    paintRocket(g2, rocketShape(g2, d, H * 0.6, COLS), cx, H * 0.62 - H * 0.18, p.th, 0, 0, false);
+    g2.fillStyle = '#ff8a80'; g2.font = '700 18px "Barlow Condensed",sans-serif'; g2.textAlign = 'left';
+    g2.fillText('IMPACT', 10, H - 26); g2.fillStyle = '#cfe3ee'; g2.font = '500 11.5px "IBM Plex Sans",sans-serif';
+    g2.fillText(`${mm.impact.v.toFixed(0)} m/s · ${mm.impact.energy.toFixed(0)} J`, 10, H - 10);
+    return;
+  }
   // relative airflow: the air comes from the direction of motion (angle γ = θ − α from vertical)
   const gam = flying ? p.th - p.alpha : p.phase === 'chute' ? 0 : d.launch.angleDeg / R2D;
   const spd = flying ? p.v : p.phase === 'chute' ? 5 : 0;
@@ -944,7 +993,7 @@ function drawChase(p, now) {
   g2.font = '600 15px "Barlow Condensed",sans-serif'; g2.textAlign = 'left'; g2.fillStyle = '#ffb347';
   g2.fillText(flying ? `α ${(p.alpha * R2D).toFixed(1)}°` : p.phase === 'pad' ? 'ready' : 'on the rail', 10, H - 26);
   g2.fillStyle = '#cfe3ee'; g2.font = '500 11.5px "IBM Plex Sans",sans-serif';
-  g2.fillText(W > 200 ? `tilt ${(p.th * R2D).toFixed(1)}° · margin ${p.sm.toFixed(2)} cal` : `tilt ${(p.th * R2D).toFixed(1)}°`, 10, H - 10);
+  g2.fillText(W > 200 ? `tilt ${wrapDeg(p.th).toFixed(1)}° · margin ${p.sm.toFixed(2)} cal` : `tilt ${wrapDeg(p.th).toFixed(1)}°`, 10, H - 10);
   g2.textAlign = 'right'; g2.fillStyle = '#7fd0ff'; if (flying && W > 200) g2.fillText('flight path', W - 10, H - 10);
 }
 function frameLoop(ts) {
