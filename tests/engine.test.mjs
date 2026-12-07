@@ -269,7 +269,8 @@ test('the suggested nose ballast reaches the target stability margin', () => {
 
 // ------------------------------------------------------------ 3-DOF launch simulation
 const F20 = E.parseEng(motorFile('generic_f20_demo.eng'));
-const calm = (d) => { d.launch.wind = 0; d.launch.gust = 'none'; d.launch.angleDeg = 0; return d; };
+const perfect = (d) => { d.build = { thrustMis: 0, finMis: 0 }; return d; };
+const calm = (d) => { d.launch.wind = 0; d.launch.gust = 'none'; d.launch.angleDeg = 0; return perfect(d); };
 
 test('humid air is lighter, and pressure scales density', () => {
   const dry = E.atmosphere(0, 15, 1, 0), wet = E.atmosphere(0, 15, 1, 100);
@@ -359,7 +360,7 @@ test('virtual CG shift gives the requested liftoff margin', () => {
 });
 
 test('under the parachute in steady wind: drift = wind × descent time', () => {
-  const d = clone(E.DEFAULT_DESIGN); d.launch.wind = 4; d.launch.gust = 'none'; d.launch.terrain = 'water'; d.launch.angleDeg = 0;
+  const d = perfect(clone(E.DEFAULT_DESIGN)); d.launch.wind = 4; d.launch.gust = 'none'; d.launch.terrain = 'water'; d.launch.angleDeg = 0;
   const r = E.flySim(d, F20, { delay: 6 });
   const s = r.series, dep = r.metrics.deploy;
   // integrate the local wind along the descent: the canopy moves with the air once it has slowed down
@@ -368,4 +369,34 @@ test('under the parachute in steady wind: drift = wind × descent time', () => {
   const i3 = s.t.findIndex((x) => x > dep.t + 3);
   const moved = r.metrics.landingX - s.x[i3];
   assert.ok(rel(moved, drift) < 0.03, `${moved} vs ${drift}`);
+});
+
+test('rail tip-off: a tilted rail starts the rocket pitching; a vertical one does not', () => {
+  const d = calm(clone(E.DEFAULT_DESIGN));
+  assert.ok(Math.abs(E.flySim(d, F20, { delay: 6 }).metrics.tipOffRate) < 1e-6);
+  d.launch.angleDeg = 10;
+  assert.ok(E.flySim(d, F20, { delay: 6 }).metrics.tipOffRate > 0.5);
+});
+
+test('thrust misalignment turns a low-margin rocket more than a high-margin one', () => {
+  const d = calm(clone(E.DEFAULT_DESIGN)); d.build = { thrustMis: 0.5, finMis: 0 };
+  const lo = E.flySim(d, F20, { delay: 6, cgShift: E.cgShiftForMargin(d, F20, 0.8) }).metrics;
+  const hi = E.flySim(d, F20, { delay: 6, cgShift: E.cgShiftForMargin(d, F20, 4) }).metrics;
+  assert.ok(Math.abs(lo.weathercock) > 2 * Math.abs(hi.weathercock), `${lo.weathercock} vs ${hi.weathercock}`);
+});
+
+test('ejection timing: at burnout the chute opens fast and tears; near apogee it opens gently', () => {
+  const d = clone(E.DEFAULT_DESIGN);
+  const early = E.flySim(d, F20, { delay: 0 }).metrics, good = E.flySim(d, F20, { delay: 6 }).metrics;
+  assert.ok(early.deploy.beforeApogee && early.deploy.vRel > 100);
+  assert.ok(early.torn && early.landed.v > 2 * good.landed.v, 'torn chute, hard landing');
+  assert.ok(!good.torn && good.shock.F < 20 && good.landed.v < 7);
+  // fill time t_f = n·D/V with n = 8
+  assert.ok(rel(early.deploy.tFill, Math.max(0.03, (8 * d.recovery.chuteDia) / early.deploy.vRel)) < 1e-9);
+});
+
+test('a stronger recovery system survives the same early ejection', () => {
+  const d = clone(E.DEFAULT_DESIGN); d.recovery.strength = 2000;
+  const m = E.flySim(d, F20, { delay: 0 }).metrics;
+  assert.ok(!m.torn && m.shock.F > 300);
 });

@@ -163,7 +163,8 @@ export const DEFAULT_DESIGN = {
   motorOverhang: 0.005,
   finish: 'regular',
   launch: { railLength: 1.0, angleDeg: 5, siteAlt: 10, dT: 0, wind: 3, pressure: 1013.25, humidity: 50, gust: 'light', terrain: 'open', seed: 1 },
-  recovery: { delay: 'auto', chuteDia: 0.45, chuteCd: 0.75 },
+  recovery: { delay: 'auto', chuteDia: 0.45, chuteCd: 0.75, strength: 300 },
+  build: { thrustMis: 0.3, finMis: 0.2 },
   cdOverride: null,
 };
 
@@ -627,6 +628,19 @@ export function flySim(d, motor, opts = {}) {
   const tEject = delay == null ? Infinity : motor.burnTime + delay;
   const aChute = (Math.PI * rec.chuteDia * rec.chuteDia) / 4;
   const CDC = 1.2; // cross-flow drag of a cylinder
+  // build imperfections (degrees). Their sign changes from launch to launch (seeded).
+  const bld = { ...DEFAULT_DESIGN.build, ...(d.build || {}) };
+  const rs = mulberry32(((L.seed ?? 1) * 7919 + 13) >>> 0);
+  const sgnT = rs() < 0.5 ? -1 : 1, sgnF = rs() < 0.5 ? -1 : 1;
+  const thrustMis = (t) => sgnT * (bld.thrustMis * Math.PI / 180) * (1 + 1.0 * Math.exp(-t / 0.15)); // larger at ignition
+  const finMis = sgnF * bld.finMis * Math.PI / 180;
+  // rail guides: the front guide leaves first and the rocket pivots about the aft guide (tip-off)
+  const guideGap = Math.min(0.35 * g.L, Math.max(L.railLength - 0.05, 0));
+  const xGuide = g.L - Math.min(0.08, 0.15 * g.L);
+  // parachute: canopy fill time from the fill constant (solid flat canopy n ≈ 8), and the load it can take
+  const N_FILL = 8;
+  const strength = rec.strength ?? 300;
+  let tFill = 0.5, chuteCap = 1, torn = null, peakShock = { F: 0, g: 0, t: NaN };
   const sPlan = d.body.diameter * g.L, xPlan = 0.55 * g.L;
   const xNoz = g.L + d.motorOverhang;
   // inertia, mass and CG change slowly: tabulate them over the burn
@@ -639,7 +653,7 @@ export function flySim(d, motor, opts = {}) {
   };
 
   // aerodynamic + thrust forces for the free-flying rigid body
-  const rigid = (t, s) => {
+  const rigid = (t, s, pivot = null) => {
     const T = motorThrust(motor, t);
     const { I, m, cg: cgTrue } = mi(t);
     const cg = cgTrue + cgShift;
@@ -653,20 +667,29 @@ export function flySim(d, motor, opts = {}) {
     const half = 0.5 * atm.rho;
     const cd = dragCoefficient(d, g, Math.max(V, 1e-3), atm, T > 0, motor).cd;
     const Fa = -half * g.aRef * cd * V * vb; // axial drag (sign follows the flow)
+    const ref = pivot ?? cg; // moments about the CG, or about the aft rail guide during tip-off
     let Fn = 0, M = 0;
-    for (const [cn, xc] of [[b.cnNose, b.xNose], [b.cnFins, b.xFins]]) {
-      const l = xc - cg; const un = vn - l * s.om; const ub_ = vb; const U = Math.hypot(un, ub_);
-      const F = -half * g.aRef * cn * U * un; Fn += F; M += -l * F;
+    for (const [cn, xc, inc] of [[b.cnNose, b.xNose, 0], [b.cnFins, b.xFins, finMis]]) {
+      const l = xc - cg; const un = vn - l * s.om; const U = Math.hypot(un, vb);
+      // a misaligned fin acts like a small built-in angle of attack (about half the fin set works in pitch)
+      const F = -half * g.aRef * cn * U * un + (inc ? half * g.aRef * cn * U * U * Math.sin(inc) * 0.5 : 0);
+      Fn += F; M += -(xc - ref) * F;
     }
     { // body cross-flow (matters at large angles of attack and while tumbling)
       const l = xPlan - cg; const un = vn - l * s.om;
-      const F = -half * CDC * sPlan * Math.abs(un) * un; Fn += F; M += -l * F;
+      const F = -half * CDC * sPlan * Math.abs(un) * un; Fn += F; M += -(xPlan - ref) * F;
     }
+    // thrust slightly off the axis: side force at the nozzle
+    const dT = T > 0 ? thrustMis(t) : 0;
+    const Tside = T * Math.sin(dT);
+    Fn += Tside; M += -(xNoz - ref) * Tside;
     const mdot = motor.impulse > 0 ? (motor.mProp * T) / motor.impulse : 0;
     M += -mdot * Math.pow(xNoz - cg, 2) * s.om; // jet damping
-    const Fx = (T + Fa) * bx + Fn * nx, Fz = (T + Fa) * bz + Fn * nz - m * G0;
+    let Ieff = I;
+    if (pivot != null) { M += m * G0 * st * (pivot - cg); Ieff = I + m * Math.pow(pivot - cg, 2); } // gravity about the guide
+    const Fx = (T * Math.cos(dT) + Fa) * bx + Fn * nx, Fz = (T * Math.cos(dT) + Fa) * bz + Fn * nz - m * G0;
     const alpha = Math.atan2(-vn, vb);
-    return { ax: Fx / m, az: Fz / m, dom: M / I, T, m, V, W, alpha, cg, atm, cd, q: half * V * V };
+    return { ax: Fx / m, az: Fz / m, dom: M / Ieff, T, m, V, W, alpha, cg, atm, cd, q: half * V * V };
   };
   // on the rail: only motion along the rail; side forces are taken by the rail
   const onRail = (t, s) => {
@@ -683,26 +706,35 @@ export function flySim(d, motor, opts = {}) {
     if (vAlong <= 0 && a < 0) a = 0;
     return { ax: a * ub[0], az: a * ub[1], dom: 0, T, m, V, W, alpha: Math.atan2(-vn, vb), cg: cg + cgShift, atm, cd, q: 0.5 * atm.rho * V * V };
   };
-  // under the parachute (point mass, canopy opens over 0.5 s)
+  // tip-off: still sliding along the rail, but free to pitch about the aft guide
+  const tipOff = (t, s) => {
+    const r = onRail(t, s);
+    const k = rigid(t, s, xGuide);
+    return { ...r, dom: k.dom, alpha: k.alpha };
+  };
+  // under the parachute (point mass). The canopy fills in t_f = n·D/V; if the opening load
+  // exceeds what the canopy and shock cord can take, it tears and keeps only a scrap of drag.
   const chute = (t, s) => {
     const { m } = mi(t);
     const atm = siteAtmosphere(L, s.z);
     const W = wind.at(s.z, t).w;
     const rx = s.vx - W, rz = s.vz; const V = Math.hypot(rx, rz);
-    const open = Math.min(1, (t - tEject) / 0.5);
-    const CA = rec.chuteCd * aChute * open + 0.5 * g.aRef;
+    const u = Math.max(0, (t - tEject) / tFill);
+    const open = Math.min(chuteCap, u * u);
+    const CAc = rec.chuteCd * aChute * open;
+    const CA = CAc + 0.5 * g.aRef;
     const k = (0.5 * atm.rho * CA * V) / m;
-    return { ax: -k * rx, az: -k * rz - G0, dom: 0, T: 0, m, V, W, alpha: 0, cg: mi(t).cg + cgShift, atm, cd: 0, q: 0.5 * atm.rho * V * V };
+    return { ax: -k * rx, az: -k * rz - G0, dom: 0, T: 0, m, V, W, alpha: 0, cg: mi(t).cg + cgShift, atm, cd: 0, q: 0.5 * atm.rho * V * V, Fchute: 0.5 * atm.rho * CAc * V * V, open };
   };
 
-  const out = { t: [], x: [], z: [], th: [], om: [], alpha: [], v: [], wind: [], thrust: [], phase: [], sm: [], q: [] };
+  const out = { t: [], x: [], z: [], th: [], om: [], alpha: [], v: [], wind: [], thrust: [], phase: [], sm: [], q: [], open: [], torn: [] };
   let s = { x: 0, z: 0, vx: 0, vz: 0, th: thR, om: 0 };
   let t = 0, phase = 'pad';
-  let railExitT = NaN, railExitV = NaN, railAoA = NaN;
+  let railExitT = NaN, railExitV = NaN, railAoA = NaN, tipOffRate = 0;
   let apogee = null, prevVz = 0, maxAlpha = 0, tumbled = false, maxV = 0, maxQ = { q: 0, t: 0, V: 0, z: 0 };
   let deploy = null, landed = null, thBurnout = NaN;
   let nextSample = 0;
-  const f = (ph) => (ph === 'chute' ? chute : ph === 'free' ? rigid : onRail);
+  const f = (ph) => (ph === 'chute' ? chute : ph === 'free' ? rigid : ph === 'tip' ? tipOff : onRail);
   const add = (a, k, h) => ({ x: a.x + a.vx * h, z: a.z + a.vz * h, vx: a.vx + k.ax * h, vz: a.vz + k.az * h, th: a.th + a.om * h, om: a.om + k.dom * h, _: 0 });
   const tMax = opts.tMax ?? 600;
   while (t < tMax) {
@@ -715,8 +747,8 @@ export function flySim(d, motor, opts = {}) {
     }
     if (t >= nextSample - 1e-9) {
       const sm = (b.xcp - k1.cg) / d.body.diameter;
-      out.t.push(t); out.x.push(s.x); out.z.push(s.z); out.th.push(s.th); out.om.push(s.om); out.alpha.push(phase === 'free' ? k1.alpha : 0);
-      out.v.push(Math.hypot(s.vx, s.vz)); out.wind.push(k1.W); out.thrust.push(k1.T); out.phase.push(phase); out.sm.push(sm); out.q.push(k1.q);
+      out.t.push(t); out.x.push(s.x); out.z.push(s.z); out.th.push(s.th); out.om.push(s.om); out.alpha.push(phase === 'free' || phase === 'tip' ? k1.alpha : 0);
+      out.v.push(Math.hypot(s.vx, s.vz)); out.wind.push(k1.W); out.thrust.push(k1.T); out.phase.push(phase); out.sm.push(sm); out.q.push(k1.q); out.open.push(k1.open ?? 0); out.torn.push(torn ? 1 : 0);
       nextSample += sample;
     }
     const k2 = fn(t + h / 2, add(s, k1, h / 2));
@@ -740,23 +772,31 @@ export function flySim(d, motor, opts = {}) {
       const a = Math.abs(k1.alpha); if (a > maxAlpha) maxAlpha = a; if (a > (45 * Math.PI) / 180) tumbled = true;
     }
     if (!Number.isFinite(thBurnout) && t + h >= motor.burnTime && phase !== 'pad') thBurnout = ns.th;
-    if (phase === 'rail' && (ns.x * ub[0] + ns.z * ub[1]) >= L.railLength) {
-      phase = 'free'; railExitT = t + h; railExitV = v;
+    const along = ns.x * ub[0] + ns.z * ub[1];
+    if (phase === 'rail' && guideGap > 0.01 && along >= L.railLength - guideGap) { phase = 'tip'; }
+    if ((phase === 'rail' || phase === 'tip') && along >= L.railLength) {
+      phase = 'free'; railExitT = t + h; railExitV = v; tipOffRate = ns.om;
       const W = wind.at(ns.z, t + h).w; railAoA = Math.atan2(W * ub[1], v - W * ub[0]);
-      ns.om = 0;
     }
     if (!apogee && (phase === 'free' || phase === 'chute') && prevVz > 0 && ns.vz <= 0) {
       const fr = prevVz / (prevVz - ns.vz);
       apogee = { t: t + fr * h, z: s.z + fr * (ns.z - s.z), x: s.x + fr * (ns.x - s.x) };
     }
-    if (phase === 'free' && t + h >= tEject) {
-      phase = 'chute'; deploy = { t: t + h, z: ns.z, x: ns.x, v };
+    if (phase === 'chute') {
+      if (k1.Fchute > peakShock.F) peakShock = { F: k1.Fchute, g: k1.Fchute / (k1.m * G0), t, v: k1.V };
+      if (!torn && k1.Fchute > strength) { torn = { t, F: k1.Fchute, v: k1.V, z: s.z }; chuteCap = Math.min(0.12, k1.open); }
+    }
+    if ((phase === 'free' || phase === 'tip' || phase === 'rail') && t + h >= tEject) {
+      const W = wind.at(ns.z, t + h).w; const vRel = Math.hypot(ns.vx - W, ns.vz);
+      tFill = Math.min(3, Math.max(0.03, (N_FILL * rec.chuteDia) / Math.max(vRel, 1)));
+      phase = 'chute';
+      deploy = { t: t + h, z: ns.z, x: ns.x, v, vRel, vz: ns.vz, tFill, beforeApogee: !apogee };
     }
     prevVz = ns.vz;
     s = ns; t += h;
-    if (phase !== 'pad' && phase !== 'rail' && s.z <= 0) {
+    if (phase !== 'pad' && phase !== 'rail' && phase !== 'tip' && s.z <= 0) {
       landed = { t, x: s.x, v, underChute: phase === 'chute' };
-      out.t.push(t); out.x.push(s.x); out.z.push(0); out.th.push(s.th); out.om.push(0); out.alpha.push(0); out.v.push(v); out.wind.push(wind.at(0, t).w); out.thrust.push(0); out.phase.push(phase); out.sm.push(out.sm[out.sm.length - 1]); out.q.push(0);
+      out.t.push(t); out.x.push(s.x); out.z.push(0); out.th.push(s.th); out.om.push(0); out.alpha.push(0); out.v.push(v); out.wind.push(wind.at(0, t).w); out.thrust.push(0); out.phase.push(phase); out.sm.push(out.sm[out.sm.length - 1]); out.q.push(0); out.open.push(out.open[out.open.length - 1] || 0); out.torn.push(torn ? 1 : 0);
       break;
     }
   }
@@ -773,7 +813,8 @@ export function flySim(d, motor, opts = {}) {
       apogee: apogee ? apogee.z : NaN, tApogee: apogee ? apogee.t : NaN, xApogee: apogee ? apogee.x : NaN,
       maxAlpha: maxAlpha * deg, tumbled, maxV,
       thBurnout: thBurnout * deg, weathercock: (thBurnout - thR) * deg,
-      deploy, landed, landingX: landed ? landed.x : NaN,
+      deploy, landed, landingX: landed ? landed.x : NaN, tipOffRate: tipOffRate * deg,
+      shock: peakShock, torn, strength, build: bld, signs: { thrust: sgnT, fins: sgnF },
       lawnDart: landed ? !landed.underChute : false,
       wn: pc.wn, fn: pc.fn, zeta: pc.zeta, C1: pc.C1, C2: pc.C2, I: pc.I, maxQ: maxQ.q, vMaxQ: maxQ.V,
     },
@@ -786,9 +827,15 @@ export function flightStory(r, d) {
   if (!m.liftedOff) return { level: 'bad', title: 'Stays on the pad', text: 'The motor cannot lift this rocket.' };
   if (m.tumbled || m.stability0 < 0) return { level: 'bad', title: 'Tumbles', text: `The angle of attack reached ${m.maxAlpha.toFixed(0)}°: with the CP ahead of (or too close to) the CG, the rocket cannot keep its nose into the airflow.` };
   if (m.lawnDart) return { level: 'bad', title: 'Hits the ground before ejection', text: 'The parachute never opens. Check the delay or the launch angle.' };
-  const wc = Math.abs(m.weathercock);
-  const into = m.weathercock * Math.sign(d.launch.wind || 1) < 0;
-  if (wc > 15) return { level: 'warn', title: `Weathercocks ${wc.toFixed(0)}° ${into ? 'into the wind' : ''}`.trim(), text: `A stable rocket turns towards the relative wind. With ${m.stability0.toFixed(1)} cal and a ${m.railExitV.toFixed(0)} m/s rail exit, the wind turns it by ${wc.toFixed(0)}°, costing altitude.` };
+  if (m.torn) return { level: 'bad', title: 'Parachute torn', text: `The chute opened at ${m.deploy.vRel.toFixed(0)} m/s relative to the air and the opening load reached ${m.torn.F.toFixed(0)} N, more than the ${m.strength} N the canopy and shock cord can take. The rocket comes down almost unbraked at ${m.landed ? m.landed.v.toFixed(0) : '–'} m/s.` };
+  if (m.deploy && m.deploy.vRel > 25) return { level: 'warn', title: m.deploy.beforeApogee ? 'Ejects while climbing' : 'Ejects late, falling fast', text: `The chute opens at ${m.deploy.vRel.toFixed(0)} m/s: opening shock ${m.shock.F.toFixed(0)} N (${m.shock.g.toFixed(0)} g). It held, but this risks a torn canopy or a zippered body tube. Aim for under about 20 m/s.` };
+  const wc = Math.abs(m.weathercock), sm = m.stability0;
+  if (wc > 15) {
+    const why = sm < 1.2 ? `With only ${sm.toFixed(1)} cal the fins correct slowly, so the thrust misalignment, the rail tip-off and the gusts push the rocket around before it settles.`
+      : sm > 3 ? `With ${sm.toFixed(1)} cal the rocket is overstable: it reacts strongly to the relative wind and turns into it.`
+      : 'The wind and the small build imperfections add up.';
+    return { level: 'warn', title: `Veers ${wc.toFixed(0)}° off the rail line`, text: `${why} It costs altitude and moves the apogee away from the pad.` };
+  }
   if (m.maxAlpha > 10) return { level: 'warn', title: 'Wobbly climb', text: `Angle of attack up to ${m.maxAlpha.toFixed(0)}°. A faster rail exit, less wind or a little more margin would help.` };
-  return { level: 'ok', title: 'Straight and stable', text: `Max angle of attack ${m.maxAlpha.toFixed(1)}°, weathercocking ${wc.toFixed(1)}°.` };
+  return { level: 'ok', title: 'Straight and stable', text: `Max angle of attack ${m.maxAlpha.toFixed(1)}°, turned ${wc.toFixed(1)}° from the rail by burnout. Chute opens at ${m.deploy ? m.deploy.vRel.toFixed(0) : '–'} m/s.` };
 }
